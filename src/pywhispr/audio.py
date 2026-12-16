@@ -216,6 +216,9 @@ class AudioRecorder:
         # inside Core Audio, holding PortAudio's locks, so no further call into
         # PortAudio — opening a stream, refreshing the device list — is safe.
         self.wedged = False
+        # Callback status flags (input overflow and the like) this recording.
+        # Each one can mean samples were dropped, i.e. missing words.
+        self.status_count = 0
 
     @property
     def recording(self) -> bool:
@@ -230,9 +233,11 @@ class AudioRecorder:
             raise RuntimeError("Already recording")
         self._blocks = []
         self.paused = False
+        self.status_count = 0
 
         def callback(indata, frames, time_info, status):
             if status:
+                self.status_count += 1
                 log.warning("Audio input status: %s", status)
             if self.paused:
                 return

@@ -5,8 +5,9 @@ at a text box that had lost focus lands somewhere useless — and the audio is
 gone, so it cannot be re-transcribed. Keeping the last few transcripts costs
 nothing and turns that from a loss into a re-paste.
 
-Memory only, deliberately: transcripts are whatever the user said, and the app
-already refuses to write that anywhere. They go when the app does.
+Memory only, deliberately: transcripts are whatever the user said. They go when
+the app does. The only copy on disk is recordings.py's last three, which exist
+for debugging and are never the source of a re-paste.
 """
 
 from __future__ import annotations

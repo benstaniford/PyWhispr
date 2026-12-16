@@ -390,6 +390,29 @@ Saying "dash" already works — this is about not having to.
   model, and every guard in this section came from one contradicting a guess. TTS
   articulates more cleanly than a person, so it flatters the letter-joining path.
 
+## Recent recordings (`recordings.py`)
+
+A dictation that comes out wrong has four suspects: the microphone, silence
+trimming, the model, or one of our passes. The last `KEEP` (3) dictations are
+kept on disk to tell them apart, under `recordings/` next to `config.toml`.
+Settings → Advanced → "Open recent recordings" opens the folder.
+
+- Each one has `captured.wav` (the microphone), `heard.wav` (what the model got,
+  only when trimming changed it) and `transcript.txt`: an `[audio]` block, then
+  the text after every stage, unchanged stages omitted.
+- The `[audio]` block is the microphone check: device, peak and RMS in dBFS,
+  clipped share, and `input status warnings` (`AudioRecorder.status_count`, which
+  counts PortAudio overflows; each one drops samples).
+- **Not in the log directory.** The log is what users send us; this is their
+  speech. Nothing is logged beyond a failed write, same rule as everywhere.
+- Saved on the STT worker, *before* `transcribe`, so a failed transcription keeps
+  its audio. The microphone name is taken from config, never a PortAudio query,
+  because the recorder may be wedged.
+- **A failure to save never touches the dictation.** `save` returns a `Recording`
+  with no path, whose `note` does nothing and returns its text.
+- `note` returns its argument so the pipeline in `_on_transcribed` stays one
+  expression per stage. Only dictations are saved; the API path is not.
+
 ## Intent correction (`intent.py`)
 
 Optional, macOS only: after Parakeet, Apple's on-device Foundation Models model

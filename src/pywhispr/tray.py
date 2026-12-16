@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from pywhispr import flavor
 from pywhispr.config import config_path
 from pywhispr.logging_setup import log_path
+from pywhispr.recordings import recordings_dir
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +99,10 @@ class TrayIcon(QSystemTrayIcon):
         path = log_path()
         # Nothing has been logged yet if the file could not be created; opening
         # the folder at least shows the user where to look.
+        self.open_path(path if path.exists() else path.parent)
+
+    def open_recordings(self) -> None:
+        path = recordings_dir()
         self.open_path(path if path.exists() else path.parent)
 
     @staticmethod
