@@ -191,6 +191,21 @@ def test_full_cycle(app, qtbot):
     assert app.state == State.IDLE
 
 
+def test_a_dictation_is_saved_with_its_stages(app, qtbot):
+    from pywhispr import recordings
+
+    app._test_backend.transcribe.return_value = "Call me on one one eight zero."
+    app._on_model_ready()
+    app._on_toggle()
+    with patch.object(app.injector, "insert"):
+        app._on_toggle()
+        wait_for_worker(app, qtbot)
+    text = (app._recording.path / "transcript.txt").read_text(encoding="utf-8")
+    assert app._recording.path.parent == recordings.recordings_dir()
+    assert "[model]\nCall me on one one eight zero." in text
+    assert "[numbers]\nCall me on 1180." in text
+
+
 class TestContinuationJoin:
     """Dictating twice in a row should read as one passage."""
 

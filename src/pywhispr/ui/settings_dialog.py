@@ -105,6 +105,7 @@ class SettingsDialog(QDialog):
         gpu_active=None,
         on_open_config=None,
         on_open_log=None,
+        on_open_recordings=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -123,7 +124,7 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
         tabs.addTab(self._dictation_tab(), "Dictation")
         tabs.addTab(self._text_tab(on_edit_vocabulary), "Text")
-        tabs.addTab(self._advanced_tab(on_open_plugins, on_open_config, on_open_log), "Advanced")
+        tabs.addTab(self._advanced_tab(on_open_plugins, on_open_config, on_open_log, on_open_recordings), "Advanced")
         layout.addWidget(tabs)
 
         buttons = QDialogButtonBox(
@@ -281,7 +282,9 @@ class SettingsDialog(QDialog):
         form.addRow("", hint)
         return page
 
-    def _advanced_tab(self, on_open_plugins, on_open_config, on_open_log) -> QWidget:
+    def _advanced_tab(
+        self, on_open_plugins, on_open_config, on_open_log, on_open_recordings
+    ) -> QWidget:
         page = QWidget()
         form = QFormLayout(page)
 
@@ -326,6 +329,13 @@ class SettingsDialog(QDialog):
             log_button = QPushButton("Open log file")
             log_button.clicked.connect(lambda: on_open_log())
             files.addWidget(log_button)
+        if on_open_recordings is not None:
+            recordings_button = QPushButton("Open recent recordings")
+            recordings_button.setToolTip(
+                "The last three dictations: audio, microphone levels and the text after each step"
+            )
+            recordings_button.clicked.connect(lambda: on_open_recordings())
+            files.addWidget(recordings_button)
         files.addStretch()
         holder = QWidget()
         holder.setLayout(files)

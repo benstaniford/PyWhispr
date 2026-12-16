@@ -16,7 +16,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QApplication
 
-from pywhispr import flavor, gpu, intent
+from pywhispr import flavor, gpu, intent, recordings
 from pywhispr.acronyms import is_acronym_substitution, to_acronyms
 from pywhispr.api import QUEUE_TIMEOUT_SECONDS, TranscriptionServer
 from pywhispr.audio import (
@@ -162,6 +162,8 @@ class PyWhisprApp(QObject):
         # The last few transcripts, so one that auto-pasted into the wrong window
         # can still be recovered. In memory only — see history.py.
         self._history = TranscriptHistory()
+        # The dictation in progress, saved to disk for debugging. See recordings.py.
+        self._recording = recordings.Recording()
         self.recorder = AudioRecorder(device=cfg.input_device, on_level=self._mic_level.emit)
         # The name of a chosen microphone we have already complained about, so an
         # unplugged one is reported once rather than at every dictation.
@@ -896,11 +898,10 @@ class PyWhisprApp(QObject):
         self._max_duration_timer.stop()
         self._paused = False
         try:
-            audio = self.recorder.stop()
-            before = len(audio)
+            captured = audio = self.recorder.stop()
             audio = trim_silence(audio, self.cfg.trim_silence_seconds, self.cfg.silence_level)
-            if len(audio) != before:
-                log.info("Trimmed %.1fs of silence", (before - len(audio)) / SAMPLE_RATE)
+            if len(audio) != len(captured):
+                log.info("Trimmed %.1fs of silence", (len(captured) - len(audio)) / SAMPLE_RATE)
         finally:
             # Even when PortAudio fails to close the stream, the other apps
             # must get their volume back — Windows would remember the ducked
@@ -914,23 +915,38 @@ class PyWhisprApp(QObject):
         self.overlay.show_status("Transcribing…")
         self.tray.set_status("Transcribing…")
         log.info("Transcribing %.1fs of audio", len(audio) / SAMPLE_RATE)
+        details = {
+            # Never a PortAudio call: the recorder may be wedged.
+            "microphone": (
+                "system default" if self.recorder.device is None
+                else self.cfg.input_device_name or f"device {self.recorder.device}"
+            ),
+            "input status warnings": self.recorder.status_count,
+            "wedged": self.recorder.wedged,
+            "model": self.backend.name,
+        }
 
         def transcribe():
+            # Saved on the worker so the disk write stays off the GUI thread, and
+            # before transcribing so a failed transcription still keeps the audio.
+            self._recording = recording = recordings.save(captured, audio, details)
             started = time.monotonic()
             try:
-                text = self.backend.transcribe(audio)
+                text = recording.note("model", self.backend.transcribe(audio))
                 log.info("Transcription took %.1fs", time.monotonic() - started)
                 if self.cfg.intent_enabled:
                     # Here, on the worker, because the model takes a few hundred
                     # milliseconds that the GUI thread must not spend. The voice
                     # reset and the fillers go first — the model must not see
                     # "clear clear" — and run again, as no-ops, in _on_transcribed.
-                    text = self._intended(
-                        self._cleaned(self._after_reset(text)), announce=True
+                    text = recording.note(
+                        "intent",
+                        self._intended(self._cleaned(self._after_reset(text)), announce=True),
                     )
                 self._transcribed.emit(text)
             except Exception as exc:
                 log.exception("Transcription failed")
+                recording.note("failed", type(exc).__name__)
                 self._transcribe_failed.emit(f"{type(exc).__name__}: {exc}")
 
         self._worker.submit(transcribe)
@@ -1024,7 +1040,8 @@ class PyWhisprApp(QObject):
     def _on_transcribed(self, text: str) -> None:
         # Before the empty check: a recording of nothing but "um" leaves nothing,
         # and so does one the user talked themselves out of.
-        text = self._cleaned(self._after_reset(text))
+        note = self._recording.note
+        text = note("reset and fillers", self._cleaned(self._after_reset(text)))
         if not text.strip():
             log.info("Empty transcription, nothing to insert")
             self._finish_cycle()
@@ -1039,7 +1056,10 @@ class PyWhisprApp(QObject):
         # numbers because a code's digits have to be digits before they can be
         # hyphenated onto its letters; and all of them before the plugins so a
         # trigger sees the finished text.
-        corrected = self._via_plugins(self._acronyms(self._numbered(self._corrected(text))))
+        corrected = note("vocabulary", self._corrected(text))
+        corrected = note("numbers", self._numbered(corrected))
+        corrected = note("acronyms", self._acronyms(corrected))
+        corrected = note("plugins", self._via_plugins(corrected))
         if not corrected.strip():
             # A dictation that was nothing but a command. There is no text to
             # paste and none worth remembering, but the action still runs.
@@ -1051,7 +1071,7 @@ class PyWhisprApp(QObject):
         # join belongs to the caret this transcript was aimed at, and a paste
         # that went to the wrong window is exactly what the history is for.
         self._history.remember(corrected)
-        self._last_inserted = self._joined(corrected)
+        self._last_inserted = note("join", self._joined(corrected))
         self.injector.insert(self._last_inserted, self._shifted_rich(corrected, self._last_inserted))
 
     def _after_reset(self, text: str) -> str:
@@ -1510,6 +1530,7 @@ class PyWhisprApp(QObject):
                 gpu_active=self._gpu_active if self._gpu_possible else None,
                 on_open_config=self.tray.open_config,
                 on_open_log=self.tray.open_log,
+                on_open_recordings=self.tray.open_recordings,
             )
         finally:
             self._resume_listeners()
