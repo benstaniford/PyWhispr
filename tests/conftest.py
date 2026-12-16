@@ -16,3 +16,18 @@ def _never_the_real_config(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "pywhispr.config.config_path", lambda: tmp_path / "pywhispr-config" / "config.toml"
     )
+
+
+@pytest.fixture(autouse=True)
+def _never_a_real_keystroke(monkeypatch):
+    """Stub the one call that types into the developer's desktop.
+
+    Several app tests end with a transcription still in flight, on purpose. Its
+    queued signal is delivered after the test's ``patch.object(app.injector,
+    "insert")`` has exited, so the real injector ran and pressed Ctrl+V/Cmd+V in
+    whatever window had focus — random pastes into other apps during ``pytest``.
+    Tests about the keystroke patch it on the instance, which still wins.
+    """
+    monkeypatch.setattr(
+        "pywhispr.injector.TextInjector._send_paste_keystroke", lambda self: None
+    )

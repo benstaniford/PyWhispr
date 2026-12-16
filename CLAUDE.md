@@ -919,6 +919,10 @@ asks `gpu.py`: is a path *possible* here, is one *on*, turn it off.
   returning it would be data loss we caused. The `isolated_app` fixture patches
   `TextInjector._clipboard`, since a CLI python never has Accessibility and every
   test recording would otherwise empty the developer's real clipboard.
+- `tests/conftest.py` stubs `TextInjector._send_paste_keystroke` for the whole
+  suite. App tests that end with a transcription in flight deliver it after their
+  `patch.object(app.injector, "insert")` has exited, and the real injector then
+  pressed Ctrl+V in whatever window had focus — twice per `pytest` run.
 - The app owns recording state; listeners only report events (incl. the
   double-tap hold duration for push-to-talk), so state can't desync.
 
