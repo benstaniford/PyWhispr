@@ -70,6 +70,7 @@ def isolated_app(**config_kwargs):
             join_continuations=False,
             offer_gpu_setup=False,
             duck_other_audio=False,
+            stop_tail_ms=0,  # state-machine tests expect a stop to be immediate
         )
         instance = PyWhisprApp(Config(**{**defaults, **config_kwargs}))
         instance._test_backend = backend
@@ -170,6 +171,19 @@ class TestPushToTalk:
         app._on_activation_key_released(PUSH_TO_TALK_HOLD_SECONDS + 1.0)
         assert app.state == State.TRANSCRIBING  # release ignored, no restart
 
+
+
+def test_stop_keeps_recording_for_the_tail(qtbot, qapp):
+    with isolated_app(stop_tail_ms=100) as (app, _tray):
+        app._on_model_ready()
+        app._on_toggle()
+        app._on_toggle()  # stop request: the microphone stays open
+        assert app.state == State.RECORDING
+        app._on_toggle()  # a second press inside the tail is not a second stop
+        app._test_recorder.stop.assert_not_called()
+        qtbot.waitUntil(lambda: app.state == State.TRANSCRIBING, timeout=1000)
+        app._test_recorder.stop.assert_called_once()
+        wait_for_worker(app, qtbot)
 
 def test_full_cycle(app, qtbot):
     app._test_backend.transcribe.return_value = "hello world"
