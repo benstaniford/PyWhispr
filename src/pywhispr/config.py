@@ -89,6 +89,9 @@ class Config:
     # turns it off without deleting it. See directml.py.
     use_directml: bool | None = None
     max_recording_seconds: int = 120
+    # The microphone stays open this long after the hotkey stops a recording.
+    # People release the key as the last word ends, and that word was cut off.
+    stop_tail_ms: int = 500
     # Quiet stretches longer than trim_silence_seconds are cut down to that length
     # before transcription (half kept each side, so the model still hears the pause
     # it punctuates on). A block counts as quiet below silence_level RMS (0..1);

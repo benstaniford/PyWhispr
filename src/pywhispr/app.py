@@ -188,6 +188,8 @@ class PyWhisprApp(QObject):
         # Paused mid-recording: the stream stays open and drops its blocks. Kept
         # here rather than read off the recorder — the app owns recording state.
         self._paused = False
+        # True during the stop_tail_ms after a stop request; see _stop_recording.
+        self._stopping = False
         self._max_duration_left = 0  # ms left on the max-duration clock at pause
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pywhispr-stt")
         self._model_error: str | None = None
@@ -895,7 +897,26 @@ class PyWhisprApp(QObject):
         self._play("start.wav")
 
     def _stop_recording(self) -> None:
+        """Stop request: record ``stop_tail_ms`` more, then end the recording.
+
+        The hotkey is released as the last word ends, so stopping at once clipped
+        it. The state stays RECORDING through the tail, and ``_stopping`` makes a
+        second press inside it a no-op rather than a second stop.
+        """
+        if self._stopping:
+            return
         self._max_duration_timer.stop()
+        if self.cfg.stop_tail_ms > 0:
+            self._stopping = True
+            # Bound to self, like _duck_now: Qt drops the call if the app goes.
+            QTimer.singleShot(self.cfg.stop_tail_ms, self, self._end_recording)
+        else:
+            self._end_recording()
+
+    def _end_recording(self) -> None:
+        self._stopping = False
+        if self.state != State.RECORDING or self._quitting:
+            return  # _quit already stopped the recorder
         self._paused = False
         try:
             captured = audio = self.recorder.stop()
