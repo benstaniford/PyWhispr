@@ -33,7 +33,7 @@ import numpy as np
 from pywhispr import config
 from pywhispr.stt.base import SAMPLE_RATE
 
-KEEP = 3
+KEEP = 10
 
 log = logging.getLogger(__name__)
 

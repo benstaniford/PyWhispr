@@ -332,7 +332,7 @@ class SettingsDialog(QDialog):
         if on_open_recordings is not None:
             recordings_button = QPushButton("Open recent recordings")
             recordings_button.setToolTip(
-                "The last three dictations: audio, microphone levels and the text after each step"
+                "The last ten dictations: audio, microphone levels and the text after each step"
             )
             recordings_button.clicked.connect(lambda: on_open_recordings())
             files.addWidget(recordings_button)

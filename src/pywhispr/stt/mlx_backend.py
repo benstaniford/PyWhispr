@@ -6,7 +6,7 @@ import logging
 
 import numpy as np
 
-from pywhispr.stt.base import SAMPLE_RATE, STTBackend
+from pywhispr.stt.base import SAMPLE_RATE, STTBackend, transcribe_in_pieces
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ class MlxBackend(STTBackend):
 
         # Feed audio directly through the mel pipeline; model.transcribe() only
         # accepts file paths and shells out to ffmpeg.
-        mel = get_logmel(mx.array(audio.astype(np.float32)), self._model.preprocessor_config)
-        result = self._model.generate(mel)[0]
-        return result.text.strip()
+        def recognize(piece: np.ndarray) -> str:
+            mel = get_logmel(mx.array(piece), self._model.preprocessor_config)
+            return self._model.generate(mel)[0].text
+
+        return transcribe_in_pieces(audio.astype(np.float32), recognize)

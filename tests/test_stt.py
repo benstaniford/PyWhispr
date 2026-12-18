@@ -391,3 +391,33 @@ class TestVariantChosenBeforeDownloading:
         monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
         assert onnx_backend.cuda_libraries_load() is False
         assert loaded  # it stopped at the missing one rather than assuming
+
+
+class TestLongAudioIsSplit:
+    """The model drops words past ~20-30 s, so long audio goes to it in pieces."""
+
+    def test_pieces_are_short_cut_at_the_pause_and_lose_nothing(self):
+        from pywhispr.stt.base import MAX_PIECE_S, SAMPLE_RATE, split_at_pauses
+
+        loud = np.full(int(17.3 * SAMPLE_RATE), 0.5, dtype=np.float32)
+        pause = np.zeros(SAMPLE_RATE // 2, dtype=np.float32)
+        audio = np.concatenate([loud, pause] * 4)
+        pieces = split_at_pauses(audio)
+        assert len(pieces) > 1
+        assert all(len(p) <= MAX_PIECE_S * SAMPLE_RATE for p in pieces)
+        assert all(p[-1] == 0.0 for p in pieces[:-1])  # every cut inside a pause
+        assert np.array_equal(np.concatenate(pieces), audio)
+
+    def test_short_audio_is_one_call(self):
+        from pywhispr.stt.base import transcribe_in_pieces
+
+        calls = []
+        assert transcribe_in_pieces(np.zeros(16000, np.float32), lambda p: calls.append(p) or " Hi. ") == "Hi."
+        assert len(calls) == 1
+
+    def test_texts_are_joined_and_empty_pieces_skipped(self):
+        from pywhispr.stt.base import SAMPLE_RATE, transcribe_in_pieces
+
+        texts = iter(["One.", "", "Two."])
+        audio = np.zeros(int(50 * SAMPLE_RATE), np.float32)
+        assert transcribe_in_pieces(audio, lambda p: next(texts)) == "One. Two."
