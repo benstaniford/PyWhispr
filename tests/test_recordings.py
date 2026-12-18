@@ -4,9 +4,9 @@ from pywhispr import recordings
 from pywhispr.stt.wav import read_wav_mono_16k
 
 
-def test_keeps_the_newest_three_with_audio_and_every_changed_stage():
+def test_keeps_only_the_newest_with_audio_and_every_changed_stage():
     tone = np.full(16000, 0.5, dtype=np.float32)
-    for i in range(5):
+    for i in range(recordings.KEEP + 2):
         rec = recordings.save(tone, tone[:8000], {"microphone": f"mic {i}"})
         rec.note("model", "one two")
         rec.note("vocabulary", "one two")  # unchanged: omitted
@@ -17,7 +17,7 @@ def test_keeps_the_newest_three_with_audio_and_every_changed_stage():
     assert len(read_wav_mono_16k(newest / "captured.wav")) == 16000
     assert len(read_wav_mono_16k(newest / "heard.wav")) == 8000
     text = (newest / "transcript.txt").read_text(encoding="utf-8")
-    assert "microphone: mic 4" in text
+    assert f"microphone: mic {recordings.KEEP + 1}" in text
     assert "peak: -6.0 dBFS" in text
     assert "[model]\none two" in text and "[numbers]\n12" in text
     assert "[vocabulary]" not in text

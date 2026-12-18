@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pywhispr.stt.base import SAMPLE_RATE, STTBackend
+from pywhispr.stt.base import SAMPLE_RATE, STTBackend, transcribe_in_pieces
 
 log = logging.getLogger(__name__)
 
@@ -333,7 +333,10 @@ class OnnxBackend(STTBackend):
         if self._model is None:
             raise RuntimeError("Backend not loaded; call load() first")
         started = time.monotonic()
-        text = self._model.recognize(audio.astype(np.float32), sample_rate=sample_rate)
+        text = transcribe_in_pieces(
+            audio.astype(np.float32),
+            lambda piece: self._model.recognize(piece, sample_rate=sample_rate),
+        )
         log.debug(
             "Transcribed %.1fs of audio in %.2fs",
             len(audio) / sample_rate,

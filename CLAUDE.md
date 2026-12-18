@@ -393,9 +393,29 @@ Saying "dash" already works — this is about not having to.
 ## Recent recordings (`recordings.py`)
 
 A dictation that comes out wrong has four suspects: the microphone, silence
-trimming, the model, or one of our passes. The last `KEEP` (3) dictations are
+trimming, the model, or one of our passes. The last `KEEP` (10) dictations are
 kept on disk to tell them apart, under `recordings/` next to `config.toml`.
 Settings → Advanced → "Open recent recordings" opens the folder.
+
+- **`KEEP` was 3, and that was too few.** A dictation goes wrong, the user re-dictates
+  it straight away, and three retries rotate the evidence out. It happened twice in
+  the one investigation that needed it.
+
+## Long audio is transcribed in pieces (`stt/base.py`)
+
+Parakeet loses words past ~20–30 s of audio in one call (onnx-asr documents the
+limit), **silently**: a 148 s dictation of speech plus room noise came back with
+a third of its words, while `heard.wav` had every one. `split_at_pauses` cuts at
+the quietest 100 ms in the last `CUT_SEARCH_S` before `MAX_PIECE_S` (20 s), and
+both local backends go through `transcribe_in_pieces`.
+
+- Continuous speech did **not** reproduce it: 144 s of tiled speech came back
+  whole. Nor did synthetic noise. What broke it was a long stretch of real room
+  noise, so a passing probe proves little here.
+- The silence trimmer is no help with this. It removes *quiet*, not *non-speech*,
+  so walking away with the microphone on still hands the model minutes of noise.
+- Each piece comes back capitalised with a full stop, so a cut mid-sentence shows
+  as `word. Next`. The cut lands in a pause, so that is usually a sentence end anyway.
 
 - Each one has `captured.wav` (the microphone), `heard.wav` (what the model got,
   only when trimming changed it) and `transcript.txt`: an `[audio]` block, then
