@@ -29,7 +29,7 @@ DEFAULT_RESET_HOTKEY_OTHER = "<ctrl>+<alt>+<backspace>"
 DEFAULT_PAUSE_HOTKEY_MAC = "<cmd>+<alt>+p"
 DEFAULT_PAUSE_HOTKEY_OTHER = "<ctrl>+<alt>+p"
 
-DEFAULT_SOUND = "pop"
+DEFAULT_SOUND = "original"
 
 
 def default_hotkey() -> str:

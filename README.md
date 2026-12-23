@@ -110,7 +110,7 @@ the rest are typed once and left alone, which is why they are not on it.
 | `max_recording_seconds` | `120` | Auto-stop guard |
 | `stop_tail_ms` | `500` | Keep recording this long after stop, so the last word is not cut off |
 | `play_sounds` | `true` | Start/stop audio cues |
-| `recording_sound` | `"pop"` | Which start/stop sound to play — pick and hear them in **Settings… → Dictation → Recording sound**. `"original"` is the beep PyWhispr began with |
+| `recording_sound` | `"original"` | Which start/stop sound to play — pick and hear them in **Settings… → Dictation → Recording sound**. The default is the beep PyWhispr began with |
 | `sound_volume` | `0.4` | How loud the start/stop sounds are, 0–1, on top of the system volume |
 | `duck_other_audio` | `true` | Turn other audio down while recording and put it back when the recording stops. Windows turns each other application down on its own; macOS has no per-application volume, so the **system output volume** is dipped instead and the whole Mac goes quiet for the length of the recording. Not available on Linux. See [Ducking other audio](#ducking-other-audio) |
 | `duck_volume` | `0.0` | How loud audio stays while ducked, as a 0–1 fraction of its current volume — the default silences it; `0.2` keeps it at 20%. On macOS that is the system output volume, so the default mutes the Mac while recording |

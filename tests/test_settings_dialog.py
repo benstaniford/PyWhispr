@@ -85,36 +85,36 @@ class TestRecordingSound:
         with patch("pywhispr.sounds.play") as play:
             yield lambda: [call.args[1:] for call in play.call_args_list]
 
-    def test_the_original_is_listed_first_and_pop_is_selected(self, build, played):
+    def test_the_original_is_listed_first_and_selected(self, build, played):
         dialog = build()
         assert dialog._sound.itemText(0) == "Original PyWhispr"
-        assert dialog._sound.currentText() == "Pop"
+        assert dialog._sound.currentText() == "Original PyWhispr"
         assert played() == []  # opening the page is silent
 
     def test_choosing_one_plays_start_then_stop_and_saves_it(self, build, played, qtbot):
         dialog = build()
-        dialog._sound.setCurrentIndex(0)
-        dialog._sound.activated.emit(0)
-        assert played() == [("original", "start", 0.4)]
+        dialog._sound.setCurrentIndex(dialog._sound.findData("pop"))
+        dialog._sound.activated.emit(dialog._sound.currentIndex())
+        assert played() == [("pop", "start", 0.4)]
         qtbot.waitUntil(lambda: len(played()) == 2)
-        assert played()[1] == ("original", "stop", 0.4)
+        assert played()[1] == ("pop", "stop", 0.4)
         with patch.object(dialog, "accept"):
             dialog._save()
-        assert dialog.config.recording_sound == "original"
+        assert dialog.config.recording_sound == "pop"
 
     def test_moving_the_volume_plays_at_the_new_level_and_saves_it(self, build, played, qtbot):
         dialog = build()
         for value in (50, 60, 75):  # one drag, one preview
             dialog._sound_volume.setValue(value)
         qtbot.waitUntil(lambda: len(played()) == 2)
-        assert played() == [("pop", "start", 0.75), ("pop", "stop", 0.75)]
+        assert played() == [("original", "start", 0.75), ("original", "stop", 0.75)]
         with patch.object(dialog, "accept"):
             dialog._save()
         assert dialog.config.sound_volume == 0.75
 
     def test_an_unknown_saved_sound_falls_back_to_the_default(self, build, played):
-        assert build(Config(recording_sound="gone"))._sound.currentData() == "pop"
-        assert sound_path("gone", "start") == sound_path("pop", "start")
+        assert build(Config(recording_sound="gone"))._sound.currentData() == "original"
+        assert sound_path("gone", "start") == sound_path("original", "start")
 
     def test_every_sound_has_both_files(self):
         for sound in SOUNDS:
