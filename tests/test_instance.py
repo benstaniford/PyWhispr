@@ -29,6 +29,7 @@ HOLDER = textwrap.dedent(
 
     state, version, obey = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "obey"
     inst._state_dir = lambda: state
+    inst._event_name = lambda: sys.argv[4]
     inst.__version__ = version
     guard = inst.acquire()
     assert guard is not None, "the child could not take ownership"
@@ -63,7 +64,7 @@ def _holder(state_dir, version="0.0.1", obey="obey"):
     """A real second process owning the instance, as a pretend other build."""
     script = state_dir / "holder.py"
     script.write_text(HOLDER)
-    child = subprocess.Popen([sys.executable, str(script), str(state_dir), version, obey])
+    child = subprocess.Popen([sys.executable, str(script), str(state_dir), version, obey, instance._event_name()])
     deadline = time.monotonic() + 20
     while not (state_dir / "ready").exists():
         assert child.poll() is None, "the holder exited before taking ownership"
