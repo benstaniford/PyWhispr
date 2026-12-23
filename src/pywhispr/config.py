@@ -29,6 +29,8 @@ DEFAULT_RESET_HOTKEY_OTHER = "<ctrl>+<alt>+<backspace>"
 DEFAULT_PAUSE_HOTKEY_MAC = "<cmd>+<alt>+p"
 DEFAULT_PAUSE_HOTKEY_OTHER = "<ctrl>+<alt>+p"
 
+DEFAULT_SOUND = "pop"
+
 
 def default_hotkey() -> str:
     return DEFAULT_HOTKEY_MAC if sys.platform == "darwin" else DEFAULT_HOTKEY_OTHER
@@ -99,6 +101,8 @@ class Config:
     trim_silence_seconds: float = 2.0
     silence_level: float = 0.01
     play_sounds: bool = True
+    # Which one: a key of sounds.SOUNDS. "original" is the beep PyWhispr began with.
+    recording_sound: str = DEFAULT_SOUND
     # Quieten everything else while recording and put it back when it stops.
     # duck_volume is a 0–1 fraction of the *current* level (the default 0 silences).
     # Windows turns each other application down individually; macOS has no per-app
