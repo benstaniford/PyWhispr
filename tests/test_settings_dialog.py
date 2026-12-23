@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from pywhispr.config import Config
+from pywhispr.sounds import SOUNDS, sound_path
 from pywhispr.ui.settings_dialog import MISSING_SUFFIX, SYSTEM_DEFAULT, SettingsDialog
 
 DEVICES = [(0, "Microphone Array"), (1, "Yeti Stereo Microphone")]
@@ -76,6 +77,39 @@ class TestMicrophoneList:
         with patch("pywhispr.ui.settings_dialog.input_devices", return_value=[]):
             dialog = SettingsDialog(Config())
         assert "No input devices" in dialog._mic_note.text()
+
+
+class TestRecordingSound:
+    @pytest.fixture
+    def played(self):
+        with patch("pywhispr.sounds.play") as play:
+            yield lambda: [call.args[1:] for call in play.call_args_list]
+
+    def test_the_original_is_listed_first_and_pop_is_selected(self, build, played):
+        dialog = build()
+        assert dialog._sound.itemText(0) == "Original PyWhispr"
+        assert dialog._sound.currentText() == "Pop"
+        assert played() == []  # opening the page is silent
+
+    def test_choosing_one_plays_start_then_stop_and_saves_it(self, build, played, qtbot):
+        dialog = build()
+        dialog._sound.setCurrentIndex(0)
+        dialog._sound.activated.emit(0)
+        assert played() == [("original", "start")]
+        qtbot.waitUntil(lambda: len(played()) == 2)
+        assert played()[1] == ("original", "stop")
+        with patch.object(dialog, "accept"):
+            dialog._save()
+        assert dialog.config.recording_sound == "original"
+
+    def test_an_unknown_saved_sound_falls_back_to_the_default(self, build, played):
+        assert build(Config(recording_sound="gone"))._sound.currentData() == "pop"
+        assert sound_path("gone", "start") == sound_path("pop", "start")
+
+    def test_every_sound_has_both_files(self):
+        for sound in SOUNDS:
+            assert sound_path(sound, "start").is_file(), sound
+            assert sound_path(sound, "stop").is_file(), sound
 
 
 class TestSaving:

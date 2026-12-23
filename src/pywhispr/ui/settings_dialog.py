@@ -16,7 +16,7 @@ import dataclasses
 import logging
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -35,9 +35,9 @@ from PySide6.QtWidgets import (
 )
 
 import pywhispr
-from pywhispr import ducking, flavor, intent
+from pywhispr import ducking, flavor, intent, sounds
 from pywhispr.audio import all_input_devices, display_name, input_devices, refresh_devices
-from pywhispr.config import Config
+from pywhispr.config import DEFAULT_SOUND, Config
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ EDITED_FIELDS = (
     "input_device_name",
     "max_recording_seconds",
     "play_sounds",
+    "recording_sound",
     "duck_other_audio",
     "duck_volume",
     "remove_fillers",
@@ -81,6 +82,8 @@ SYSTEM_DEFAULT = "System default"
 # A configured microphone that is not plugged in right now still has to be
 # offered, or opening the settings would quietly reset it to the default.
 MISSING_SUFFIX = " (not connected)"
+# Between the start and stop sounds when a recording sound is previewed.
+PREVIEW_GAP_MS = 700
 
 
 class SettingsDialog(QDialog):
@@ -177,6 +180,22 @@ class SettingsDialog(QDialog):
 
         self._play_sounds = self._check("Play a sound when recording starts and stops", "play_sounds")
         form.addRow("", self._play_sounds)
+
+        self._sound = QComboBox()
+        for key, name in sounds.SOUNDS.items():
+            self._sound.addItem(name, key)
+        index = self._sound.findData(self.config.recording_sound)
+        self._sound.setCurrentIndex(index if index >= 0 else self._sound.findData(DEFAULT_SOUND))
+        self._stop_preview = QTimer(self)
+        self._stop_preview.setSingleShot(True)
+        self._stop_preview.setInterval(PREVIEW_GAP_MS)
+        self._stop_preview.timeout.connect(lambda: self._play_cue("stop"))
+        # activated, not currentIndexChanged: only a person choosing makes a noise.
+        self._sound.activated.connect(self._preview_sound)
+        sound_row = self._with_button(self._sound, "Play", self._preview_sound)
+        self._play_sounds.toggled.connect(sound_row.setEnabled)
+        sound_row.setEnabled(self._play_sounds.isChecked())
+        form.addRow("Recording sound", sound_row)
 
         # The label differs by platform because the behaviour does: "quieten other
         # applications" is a promise macOS cannot keep, having no per-application
@@ -407,6 +426,13 @@ class SettingsDialog(QDialog):
         holder.setLayout(row)
         return holder
 
+    def _preview_sound(self, *_) -> None:
+        self._play_cue("start")
+        self._stop_preview.start()  # restarts, so flicking through does not pile up
+
+    def _play_cue(self, cue: str) -> None:
+        sounds.play(self, self._sound.currentData(), cue)
+
     def _fill_microphones(self) -> None:
         """(Re)list the input devices, keeping whatever is currently chosen.
 
@@ -512,6 +538,7 @@ class SettingsDialog(QDialog):
         cfg.input_device = None
         cfg.max_recording_seconds = self._max_seconds.value()
         cfg.play_sounds = self._play_sounds.isChecked()
+        cfg.recording_sound = self._sound.currentData()
         cfg.duck_other_audio = self._duck.isChecked()
         cfg.duck_volume = self._duck_volume.value() / 100
         cfg.remove_fillers = self._remove_fillers.isChecked()

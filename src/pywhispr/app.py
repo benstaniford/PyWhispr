@@ -9,14 +9,12 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum, auto
-from importlib.resources import files
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QApplication
 
-from pywhispr import flavor, gpu, intent, recordings
+from pywhispr import flavor, gpu, intent, recordings, sounds
 from pywhispr.acronyms import is_acronym_substitution, to_acronyms
 from pywhispr.api import QUEUE_TIMEOUT_SECONDS, TranscriptionServer
 from pywhispr.audio import (
@@ -70,9 +68,6 @@ RESET_FEEDBACK_MS = 700
 # plugins/registry.py). Changing one of these earns a restart notice rather than a
 # silent no-op.
 RESTART_FIELDS = ("api_enabled", "api_host", "api_port", "plugins_enabled", "plugin_actions_enabled")
-
-# Longer than either cue, short enough that a stalled sink cannot hoard them.
-SOUND_MAX_MS = 2000
 
 
 class State(Enum):
@@ -894,7 +889,7 @@ class PyWhisprApp(QObject):
         self._max_duration_timer.start()
         # Last: building the effect enumerates audio endpoints, and a wedged one
         # must not hold up the overlay.
-        self._play("start.wav")
+        self._play("start")
 
     def _stop_recording(self) -> None:
         """Stop request: record ``stop_tail_ms`` more, then end the recording.
@@ -931,7 +926,7 @@ class PyWhisprApp(QObject):
         if self.recorder.wedged:
             # The audio captured so far is still good, so transcribe it as usual.
             self._report_error("Audio stopped responding", WEDGED_MESSAGE)
-        self._play("stop.wav")
+        self._play("stop")
         self._set_state(State.TRANSCRIBING)
         self.overlay.show_status("Transcribing…")
         self.tray.set_status("Transcribing…")
@@ -991,7 +986,7 @@ class PyWhisprApp(QObject):
             self._max_duration_left = self._max_duration_timer.interval()
         else:
             self._max_duration_timer.start()  # the clock starts again with the audio
-        self._play("start.wav")
+        self._play("start")
         self.overlay.show_status("Starting over…")
         self.tray.set_status("Recording… (started over)", active=True)
         QTimer.singleShot(RESET_FEEDBACK_MS, self._back_to_recording_overlay)
@@ -1728,19 +1723,10 @@ class PyWhisprApp(QObject):
 
     # -- sounds --------------------------------------------------------------
 
-    def _play(self, name: str) -> None:
+    def _play(self, cue: str) -> None:
         if not self.cfg.play_sounds:
             return
-        # One effect per cue, destroyed after it: an effect's sink binds to the
-        # device that was default when the effect was created, and a stalled sink
-        # (headset powered off) hoards its samples until that device comes back,
-        # then empties them all at once. A fresh one always has today's device,
-        # and dropping it takes the sink and anything still queued in it with it.
-        effect = QSoundEffect(self)
-        effect.setSource(QUrl.fromLocalFile(str(files("pywhispr") / "assets" / name)))
-        effect.setVolume(0.4)
-        effect.play()
-        QTimer.singleShot(SOUND_MAX_MS, effect.deleteLater)
+        sounds.play(self, self.cfg.recording_sound, cue)
 
 
 def run_app() -> int:

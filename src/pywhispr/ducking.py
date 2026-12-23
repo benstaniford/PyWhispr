@@ -51,8 +51,9 @@ from pywhispr.config import Config
 log = logging.getLogger(__name__)
 
 
-# start.wav is 180ms, plus however long QSoundEffect takes to get its sink going.
-CUE_LEAD_MS = 300
+# The longest start cue (deep-stroll) is 280ms, plus however long QSoundEffect
+# takes to get its sink going.
+CUE_LEAD_MS = 400
 
 
 class Ducker(Protocol):
