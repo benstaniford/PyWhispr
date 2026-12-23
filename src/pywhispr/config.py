@@ -129,7 +129,8 @@ class Config:
     voice_reset_phrases: list[str] = dataclasses.field(default_factory=lambda: ["clear clear"])
     # Custom vocabulary: correct the transcript's spelling of terms listed in
     # vocabulary.txt (Settings… → Text → Edit vocabulary…). vocabulary_fuzzy fixes a
-    # near miss on longer terms; turn it off to only ever match them exactly.
+    # near miss, by sound where the backend can (stt/boost.py) and by spelling
+    # otherwise; turn it off to only ever match terms exactly.
     vocabulary_enabled: bool = True
     vocabulary_fuzzy: bool = True
     # Spoken numbers written as digits: "one one eight zero" -> 1180, "twenty

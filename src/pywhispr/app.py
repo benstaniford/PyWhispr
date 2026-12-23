@@ -45,7 +45,7 @@ from pywhispr.stt import create_backend
 from pywhispr.stt.base import SAMPLE_RATE
 from pywhispr.tray import TrayIcon
 from pywhispr.ui.overlay import OverlayWindow
-from pywhispr.vocab import Rule, apply_vocabulary, load_vocabulary
+from pywhispr.vocab import Rule, apply_vocabulary, load_vocabulary, terms_to_listen_for
 
 log = logging.getLogger(__name__)
 
@@ -649,7 +649,7 @@ class PyWhisprApp(QObject):
         plugin's side effects must not be one keyword away from that. Nothing is
         stored on ``self`` either, since this runs on a request thread.
         """
-        text = self._worker.submit(self.backend.transcribe, audio).result(
+        text = self._worker.submit(self._transcribe, audio).result(
             timeout=QUEUE_TIMEOUT_SECONDS + len(audio) / SAMPLE_RATE
         )
         corrected = self._acronyms(
@@ -953,7 +953,7 @@ class PyWhisprApp(QObject):
             self._recording = recording = recordings.save(captured, audio, details)
             started = time.monotonic()
             try:
-                text = recording.note("model", self.backend.transcribe(audio))
+                text = recording.note("model", self._transcribe(audio))
                 log.info("Transcription took %.1fs", time.monotonic() - started)
                 if self.cfg.intent_enabled:
                     # Here, on the worker, because the model takes a few hundred
@@ -1218,6 +1218,12 @@ class PyWhisprApp(QObject):
             self.overlay.show_status("Tidying…")
             self.tray.set_status("Tidying…")
 
+    def _transcribe(self, audio) -> str:
+        """Run the model, listening for the vocabulary. Worker thread only."""
+        wanted = self.cfg.vocabulary_enabled and self.cfg.vocabulary_fuzzy
+        self.backend.terms = terms_to_listen_for(self._vocab) if wanted else ()
+        return self.backend.transcribe(audio)
+
     def _corrected(self, text: str) -> str:
         """Apply the user's vocabulary to a finished transcript.
 
@@ -1226,8 +1232,11 @@ class PyWhisprApp(QObject):
         """
         if not text or not self.cfg.vocabulary_enabled or not self._vocab:
             return text
+        # A backend that listened for the terms has already judged the near misses by
+        # sound; judging them again by spelling would turn "clause" into "Claude".
+        fuzzy = self.cfg.vocabulary_fuzzy and self.backend.heard_terms is not True
         try:
-            corrected = apply_vocabulary(text, self._vocab, fuzzy=self.cfg.vocabulary_fuzzy)
+            corrected = apply_vocabulary(text, self._vocab, fuzzy=fuzzy)
         except Exception:
             log.exception("Vocabulary pass failed; using the raw transcript")
             return text

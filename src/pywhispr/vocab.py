@@ -1,12 +1,11 @@
 """Custom vocabulary: fix the spelling of words the model has never met.
 
-Parakeet cannot be biased towards a word list at decode time — ``generate()``
-takes a mel spectrogram and nothing else, and the ONNX path is the same — so
-this is a correction pass over the finished transcript rather than a hint to
-the model. That bounds what it can do: if the audio evidence is gone, the word
-is gone. What it does catch is the everyday case, where the model heard the
-word perfectly well and then wrote it the way an ordinary English speaker
-would: "beyond trust", "pie whisper", "cubernetes".
+This is a correction pass over the finished transcript. The ONNX backend also
+listens for the same terms while it decodes (:mod:`pywhispr.stt.boost`), which is
+what recovers a word the model misheard; MLX does not yet. What this pass catches
+is the everyday case, where the model heard the word perfectly well and then wrote
+it the way an ordinary English speaker would: "beyond trust", "pie whisper",
+"cubernetes".
 
 Two tiers, safest first:
 
@@ -55,6 +54,8 @@ MIN_KEY_LENGTH = 2
 # four characters an allowance of one edit already reaches a lot of ordinary
 # English, and a wrong substitution is far more annoying than a missed one.
 MIN_FUZZY_LENGTH = 5
+# Shorter terms than this are not listened for: too little sound to tell apart.
+MIN_LISTEN_LENGTH = 4
 # Edit budget by normalised term length, longest bracket first. Deliberately
 # stingy: two edits on a fifteen-letter term is a typo, two on a six-letter one
 # is a different word.
@@ -131,6 +132,14 @@ def parse_vocabulary(text: str) -> list[Rule]:
         seen.add(key)
         rules.append(Rule(wanted=wanted, key=key, words=len(_WORD.findall(heard)) or 1, fuzzy=fuzzy))
     return rules
+
+
+def terms_to_listen_for(rules: list[Rule]) -> tuple[str, ...]:
+    """The plain entries, for the decoder. An explicit ``heard => wanted`` is a text
+    fix only: "Maine => main" must not make every "man" compete with "main"."""
+    return tuple(
+        r.wanted for r in rules if normalise(r.wanted) == r.key and len(r.key) >= MIN_LISTEN_LENGTH
+    )
 
 
 def count_entries(text: str) -> tuple[int, int]:

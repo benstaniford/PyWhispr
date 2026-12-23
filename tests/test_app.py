@@ -313,6 +313,13 @@ class TestVocabulary:
         insert = self._dictate(app, qtbot, "I work at beyond trust.")
         insert.assert_called_once_with("I work at beyond trust.", ())
 
+    def test_the_backend_listens_for_plain_terms_and_near_misses_are_left_to_it(self, app, qtbot):
+        app._vocab = parse_vocabulary("Claude\nMaine => main")
+        app._test_backend.heard_terms = True
+        insert = self._dictate(app, qtbot, "The clause is clear.")
+        assert app._test_backend.terms == ("Claude",)
+        insert.assert_called_once_with("The clause is clear.", ())
+
     def test_correction_happens_before_the_join(self, app, qtbot):
         """The join decides about the first word, so it must see the fixed one."""
         app.cfg.join_continuations = True
