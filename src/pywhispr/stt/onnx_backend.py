@@ -170,6 +170,7 @@ class OnnxBackend(STTBackend):
         self._use_gpu = use_gpu
         self._model = None
         self._providers: list[str] = []
+        self._listening_for: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -328,10 +329,37 @@ class OnnxBackend(STTBackend):
             sess_options=options,
         )
         self._providers = providers
+        self._listening_for = ()
+
+    def _listen_for_terms(self) -> None:
+        """Swap onnx-asr's decoding loop for one that knows the vocabulary, or put it back."""
+        if self.terms == self._listening_for:
+            return
+        from onnx_asr.models.nemo import NemoConformerRnnt
+
+        asr = self._model.asr
+        self._listening_for = self.terms
+        self.heard_terms = bool(self.terms) and isinstance(asr, NemoConformerRnnt)
+        vars(asr).pop("_decoding", None)
+        if not self.heard_terms:
+            return
+        from pywhispr.stt.boost import Booster
+
+        plain, booster = asr._decoding, Booster(asr, self.terms)
+
+        def decoding(encoded, lengths, /, **kwargs):
+            try:
+                return [(booster.decode(e[:n]), None, None) for e, n in zip(encoded, lengths, strict=True)]
+            except Exception:  # the vocabulary must never cost a transcript
+                log.exception("Listening for the vocabulary failed; decoding without it")
+                return plain(encoded, lengths, **kwargs)
+
+        asr._decoding = decoding
 
     def transcribe(self, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> str:
         if self._model is None:
             raise RuntimeError("Backend not loaded; call load() first")
+        self._listen_for_terms()
         started = time.monotonic()
         text = self._model.recognize(audio.astype(np.float32), sample_rate=sample_rate)
         log.debug(

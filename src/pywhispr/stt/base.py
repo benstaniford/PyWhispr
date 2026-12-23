@@ -16,6 +16,12 @@ class STTBackend(ABC):
     array, so the whole layer is testable without a microphone or UI.
     """
 
+    # Vocabulary to listen for while decoding. Set by the app before each transcription,
+    # on the worker thread; a backend that cannot use it ignores it.
+    terms: tuple[str, ...] = ()
+    # Did the last transcription listen for `terms`? See stt/boost.py.
+    heard_terms = False
+
     @property
     @abstractmethod
     def name(self) -> str:

@@ -472,8 +472,8 @@ says which is missing, in words the settings tooltip shows.
 
 ## Custom vocabulary (`vocab.py` + `ui/vocab_dialog.py`)
 
-Parakeet takes no word list at decode time (`generate()` gets a mel and nothing
-else), so this is a **correction pass over the finished transcript**, applied
+Two halves: the ONNX backend listens for the terms while decoding (`stt/boost.py`,
+next section), and this is a **correction pass over the finished transcript**, applied
 before `join_text` — the join decides about the first word, so it has to see the
 corrected one. The API path gets it too: vocabulary is a standing preference
 about spelling, unlike joining, which needs a caret.
@@ -506,6 +506,33 @@ about spelling, unlike joining, which needs a caret.
 - Testing gotcha: `PyWhisprApp.__init__` calls `load_vocabulary()`, which reads
   the *developer's real* vocabulary file. The `app` fixture patches it (and
   `create_hotkey_listener`, which was quietly claiming a real global hotkey).
+
+## Listening for the vocabulary (`stt/boost.py`)
+
+onnx-asr's transducer decoder is a plain Python loop over `_decode`, so
+`OnnxBackend._listen_for_terms` replaces `_decoding` on the loaded model with
+`Booster`. MLX still has only the text pass.
+
+- **Whole terms are compared, not tokens nudged.** The usual method (NeMo's phrase
+  boosting) adds a bonus per token, and a greedy decoder cannot take back a term that
+  started right and went wrong. Here each term is forced through the model from the
+  start of a word and must score within `BONUS_PER_TOKEN` of the greedy words over the
+  same frames, and end where a word ends.
+- **3.0 is measured**: on real dictations right answers scored above -2.6 per token
+  and wrong ones below -4.2 ("Claude" against a really spoken "quad" is -4.24). With
+  100 terms, 48 decoy clips (cloud, clause, clawed, quad) were unchanged.
+- **`MAX_BONUS` caps the whole term.** Per token alone, a long term is let off so much
+  that it beats anything: "Okay." became "Playwright." on v3 and "Kubernetes." on v2.
+  A smaller token vocabulary (v2) means more tokens per term, so re-measure both
+  numbers before changing the model. Test with long terms listed and very short clips.
+- **The step cache key needs `last`.** The state `_decode` returns has consumed the
+  *previous* token, not the one being written, so two different words share a state.
+  Leaving it out lost most of the corrections without any error.
+- The cache is also what makes it affordable: without it 100 terms cost seconds.
+- Where it ran (`heard_terms`), `_corrected` skips the fuzzy spelling tier, which
+  cannot hear and would write "Claude" for "clause".
+- Only plain entries are listened for, never `heard => wanted` targets.
+- `tokenize` needs no SentencePiece: a BPE vocabulary is numbered in merge order.
 
 ## Rich paste (`richclip.py` + `custom_emoji.py`)
 
@@ -1090,6 +1117,9 @@ model loads.
   suite before. Its `state_dir` fixture puts the socket somewhere *short*: pytest's
   `tmp_path` overflows `sun_path` and you end up testing the degradation path
   instead of the feature.
+- Testing gotcha: on Windows the quit signal is a named event, which `state_dir` does not
+  isolate, so `pytest` used to tell the developer's running app to quit. `conftest.py`
+  gives each test its own `_event_name`; a child process has to be handed it.
 - Testing gotcha: the guard is **injected** into `PyWhisprApp` rather than reached
   as module state, which is the whole reason `isolated_app` needs no new patch —
   the suite builds apps directly, never through `run_app`, so it claims no named

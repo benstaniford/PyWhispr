@@ -249,7 +249,7 @@ class SettingsDialog(QDialog):
 
         self._vocab_enabled = self._check("Correct spellings from my vocabulary", "vocabulary_enabled")
         form.addRow("Vocabulary", self._vocab_enabled)
-        self._vocab_fuzzy = self._check("Also fix near misses on longer terms", "vocabulary_fuzzy")
+        self._vocab_fuzzy = self._check("Also listen for these words and fix near misses", "vocabulary_fuzzy")
         self._vocab_enabled.toggled.connect(self._vocab_fuzzy.setEnabled)
         self._vocab_fuzzy.setEnabled(self._vocab_enabled.isChecked())
         if on_edit_vocabulary is not None:

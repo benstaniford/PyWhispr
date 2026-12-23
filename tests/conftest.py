@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 
@@ -16,6 +18,18 @@ def _never_the_real_config(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "pywhispr.config.config_path", lambda: tmp_path / "pywhispr-config" / "config.toml"
     )
+
+
+@pytest.fixture(autouse=True)
+def _never_the_real_instance(tmp_path, monkeypatch):
+    """Give each test its own quit signal.
+
+    On Windows the signal is a named event, so patching ``_state_dir`` does not
+    isolate it: ``test_instance.py`` told the developer's running app to quit, on
+    every ``pytest`` run.
+    """
+    name = rf"Local\pywhispr-test-{os.getpid()}-{tmp_path.name}"
+    monkeypatch.setattr("pywhispr.instance._event_name", lambda: name)
 
 
 @pytest.fixture(autouse=True)

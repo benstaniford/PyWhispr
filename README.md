@@ -121,7 +121,7 @@ the rest are typed once and left alone, which is why they are not on it.
 | `extra_filler_words` | `[]` | More terms to drop, e.g. `["you know", "hmm", "like"]` (a phrase only matches those words next to each other) |
 | `keep_filler_words` | `[]` | Built-in fillers to leave alone, e.g. `["er", "well"]` |
 | `vocabulary_enabled` | `true` | Apply your [custom vocabulary](#custom-vocabulary) to transcripts — edit the list via **Settings… → Text → Edit vocabulary…** |
-| `vocabulary_fuzzy` | `true` | Also correct a *near* miss on longer terms, not just spacing and capitalisation |
+| `vocabulary_fuzzy` | `true` | Also listen for your terms while transcribing (Windows, Linux) and correct a *near* miss, not just spacing and capitalisation |
 | `numbers_to_digits` | `true` | Write [spoken numbers](#spoken-numbers) as digits — *one one eight zero* becomes `1180` |
 | `letters_to_acronyms` | `true` | Join [spoken letters and codes](#spoken-letters-and-codes) — *E P M one one eight zero* becomes `EPM-1180` |
 | `intent_enabled` | `false` | Let Apple's on-device model [tidy the transcript](#intent-correction-macos) (Apple silicon, macOS 26+, Apple Intelligence on) |
@@ -419,21 +419,24 @@ Two things then happen to every transcript, local or [over the API](#network-api
 - **Spacing and capitalisation are corrected.** *beyond trust*, *Beyond Trust*,
   *beyondtrust* and *beyond-trust* all become *BeyondTrust*. This can't pick the
   wrong word, so it applies to every term in the list.
-- **A near miss is corrected** on terms of five characters or more — *cubernetes*
-  and *kubernets* both become *Kubernetes*. Short terms are matched exactly only,
-  so listing *Jamf* never touches the word *jam*. Set `vocabulary_fuzzy = false`
-  to switch this tier off and keep only the first.
+- **Misheard words are recovered.** On Windows and Linux the model listens for terms of four
+  characters or more while it transcribes: with *Claude* listed, sound that nearly
+  matches it is written *Claude*, where it used to come out as *clot* or *claw*. It
+  judges by sound, so *cloud* and *clause* stay as they are. On a Mac this
+  is a spelling check instead, on terms of five characters or more: *cubernetes*
+  becomes *Kubernetes*. Set `vocabulary_fuzzy = false` to switch this off and keep
+  only the first.
 
-The safeguards are deliberately lopsided, because a wrong substitution is worse
+The spelling check's safeguards are deliberately lopsided, because a wrong substitution is worse
 than a missed one: the number of words has to agree, so a correction can never
 swallow the word next to it; a term plus an ordinary ending (*Kubernetes* →
 *kubernetes clusters*) is left alone; common joining words are never rewritten;
 and if two terms are equally close to what was said, neither is used.
 
-**What it can't do.** This is a correction pass over the finished transcript,
-not a hint to the model — nothing in Parakeet's decoder takes a word list — so a
-term the model didn't hear at all can only be recovered with an explicit
-`heard => wanted` line. The file lives next to `config.toml` as `vocabulary.txt`
+**What it can't do.** A term that sounded nothing like itself is still missed; an
+explicit `heard => wanted` line fixes a mishearing that keeps happening. Those lines
+are text fixes only: to have the model listen for a word, list it on a line of its
+own as well. The file lives next to `config.toml` as `vocabulary.txt`
 and is never written to the log, only its term count.
 
 ## Plugins
