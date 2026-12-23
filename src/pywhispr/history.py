@@ -38,6 +38,12 @@ class TranscriptHistory:
             return  # the same text twice running is one entry, not two
         self._items.appendleft(text)
 
+    def replace(self, old: str, new: str) -> None:
+        """Correct a remembered transcript in place. By value: a dictation may have
+        moved every index along since the caller read them."""
+        if old in self._items:
+            self._items[self._items.index(old)] = new
+
     def __iter__(self) -> Iterator[str]:
         return iter(self._items)
 

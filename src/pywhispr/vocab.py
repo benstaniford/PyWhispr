@@ -98,6 +98,15 @@ def _fuzzy_budget(length: int) -> int:
     return 0
 
 
+def _split_line(raw: str) -> tuple[str, str, bool] | None:
+    """(heard, wanted, is an explicit fix), or None for a blank line or a comment."""
+    line = raw.strip()
+    if not line or line.startswith(COMMENT_PREFIX):
+        return None
+    heard, arrow, wanted = line.partition(REPLACEMENT_ARROW)
+    return (heard.strip(), wanted.strip(), True) if arrow else (line, line, False)
+
+
 def parse_vocabulary(text: str) -> list[Rule]:
     """Compile the vocabulary file's text into rules, skipping bad lines.
 
@@ -108,21 +117,14 @@ def parse_vocabulary(text: str) -> list[Rule]:
     rules: list[Rule] = []
     seen: set[str] = set()
     for lineno, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith(COMMENT_PREFIX):
+        line = _split_line(raw)
+        if line is None:
             continue
-
-        if REPLACEMENT_ARROW in line:
-            heard, _, wanted = line.partition(REPLACEMENT_ARROW)
-            heard, wanted = heard.strip(), wanted.strip()
-            # An explicit fix is exact by definition: the user has told us the
-            # precise mishearing, so guessing around it adds only risk.
-            fuzzy = False
-        else:
-            heard = wanted = line
-            fuzzy = len(normalise(line)) >= MIN_FUZZY_LENGTH
-
+        heard, wanted, explicit = line
         key = normalise(heard)
+        # An explicit fix is exact by definition: the user has told us the
+        # precise mishearing, so guessing around it adds only risk.
+        fuzzy = not explicit and len(key) >= MIN_FUZZY_LENGTH
         if len(key) < MIN_KEY_LENGTH or not wanted:
             log.debug("Vocabulary line %d ignored: nothing to match on", lineno)
             continue
@@ -132,6 +134,77 @@ def parse_vocabulary(text: str) -> list[Rule]:
         seen.add(key)
         rules.append(Rule(wanted=wanted, key=key, words=len(_WORD.findall(heard)) or 1, fuzzy=fuzzy))
     return rules
+
+
+def entries(text: str) -> list[tuple[str, str]]:
+    """(heard, wanted) for every line in use, in file order. Equal for a plain term."""
+    found: dict[str, tuple[str, str]] = {}
+    for raw in text.splitlines():
+        if parse_vocabulary(raw):
+            heard, wanted, _ = _split_line(raw)
+            found.setdefault(normalise(heard), (heard, wanted))
+    return list(found.values())
+
+
+def remove_entry(text: str, heard: str) -> str:
+    """`text` without the lines for this entry. Every other line is untouched.
+
+    Duplicates go too, or the shadowed one would come back in its place.
+    """
+    key = normalise(heard)
+
+    def is_it(raw: str) -> bool:
+        line = _split_line(raw)
+        return line is not None and normalise(line[0]) == key
+
+    return "".join(raw for raw in text.splitlines(keepends=True) if not is_it(raw))
+
+
+def add_entry(text: str, line: str) -> str:
+    """`text` with `line` at the end, replacing an entry for the same words.
+
+    The first of two duplicates wins when the file is read, so just appending
+    would leave the older spelling in charge. A line that means nothing is not added.
+    """
+    line = " ".join(line.split())
+    if not parse_vocabulary(line):
+        return text
+    text = remove_entry(text, _split_line(line)[0])
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text + line + "\n"
+
+
+def word_spans(text: str) -> list[tuple[int, int]]:
+    """Where each word of `text` is, as matching sees words."""
+    return [m.span() for m in _WORD.finditer(text)]
+
+
+def can_always_change(heard: str, wanted: str) -> bool:
+    """Would a ``heard => wanted`` line do anything a plain `wanted` line does not?
+
+    Asked of the pass itself, so phrases it cannot match (too long, or with a comma
+    in the middle) are not offered.
+    """
+    if normalise(heard) == normalise(wanted):
+        return False  # the plain term already fixes case and spacing
+    rules = parse_vocabulary(f"{heard} {REPLACEMENT_ARROW} {wanted}")
+    return apply_vocabulary(heard, rules, fuzzy=False) == wanted
+
+
+def lines_for_fix(heard: str, wanted: str, always: bool) -> list[str]:
+    """The vocabulary lines that one corrected word is worth.
+
+    An ordinary joining word is not listed: with "their" on the list, every "there"
+    would compete with it. The fix still holds for the dictation it was made in.
+    """
+    lines = []
+    plain = parse_vocabulary(wanted)
+    if [r.wanted for r in plain] == [wanted] and plain[0].key not in CONTINUATION_WORDS:
+        lines.append(wanted)
+    if always and can_always_change(heard, wanted):
+        lines.append(f"{heard} {REPLACEMENT_ARROW} {wanted}")
+    return lines
 
 
 def terms_to_listen_for(rules: list[Rule]) -> tuple[str, ...]:
@@ -340,6 +413,20 @@ def save_vocabulary_text(text: str, path: Path | None = None) -> None:
     path = path or vocabulary_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+
+
+def add_to_vocabulary(lines: list[str], path: Path | None = None) -> list[Rule]:
+    """Add lines to the file and return the new rules. Raises if it cannot.
+
+    Not through load_vocabulary_text: that answers "" to a file it failed to read,
+    and saving on top of that would wipe the user's list.
+    """
+    path = path or vocabulary_path()
+    text = path.read_text(encoding="utf-8") if path.exists() else TEMPLATE
+    for line in lines:
+        text = add_entry(text, line)
+    save_vocabulary_text(text, path)
+    return parse_vocabulary(text)
 
 
 def load_vocabulary(path: Path | None = None) -> list[Rule]:

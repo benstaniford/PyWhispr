@@ -164,6 +164,18 @@ nowhere — has `repaste_hotkey`, which pastes the newest entry with no picker.
 - Its listener is never stopped around a dialog, like reset/pause, but unlike them
   it acts while IDLE — so `_on_repaste` refuses while `activeModalWidget()` is set.
 
+- **The pencil fixes a word** (`_FixPanel` in the dialog, `app._fix_word`,
+  `vocab.lines_for_fix`). It adds the *plain* term, because only plain terms are
+  listened for; the `heard => wanted` line is the opt-in tick box, since it rewrites
+  every such word. `CONTINUATION_WORDS` are never listed: "their" would compete with
+  every "there".
+  - **Return inside the panel must be swallowed.** `QLineEdit` lets it through after
+    `returnPressed`, and the list behind reads it as "paste and close".
+  - The picker counts in UTF-16 (`_utf16`), as Qt does, or one emoji shifts every word.
+  - `add_to_vocabulary` does not use `load_vocabulary_text`, which answers "" to a file
+    it could not read; saving on top of that would wipe the list.
+  - `fix_hotkey` is unbound by default. Windows may refuse the window the keyboard
+    focus from a hotkey; clicking the word gives it.
 - What is remembered is the **corrected** transcript, *before* `join_text`: the
   join belongs to the caret that dictation was aimed at, and re-pasting later
   lands somewhere else entirely. `_context.invalidate()` for the same reason.
@@ -479,7 +491,8 @@ corrected one. The API path gets it too: vocabulary is a standing preference
 about spelling, unlike joining, which needs a caret.
 
 - Storage is `vocabulary.txt` next to `config.toml`, **raw text as the source of
-  truth** so the user's comments and ordering survive the editor. Only a
+  truth** so the user's comments and ordering survive both the list
+  (`VocabularyDialog`) and the text editor behind it (`VocabularyTextDialog`). Only a
   *leading* `#` is a comment, so `C#` stays usable as a term.
 - Matching is on the **normalised** form (case, spaces, hyphens, punctuation all
   stripped) over 1–4 word windows, longest first, exact tier before fuzzy tier.

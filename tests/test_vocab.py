@@ -1,5 +1,6 @@
 import pytest
 
+from pywhispr import vocab
 from pywhispr.vocab import (
     MIN_FUZZY_LENGTH,
     TEMPLATE,
@@ -236,3 +237,43 @@ def test_never_destroys_the_transcript(text):
 def test_is_idempotent(text):
     once = apply(text)
     assert apply(once) == once
+
+
+class TestEditingTheList:
+    def test_adding_keeps_the_rest_of_the_file(self):
+        assert vocab.add_entry("# mine\n\nPriya", "Claude") == "# mine\n\nPriya\nClaude\n"
+
+    def test_adding_replaces_the_same_words(self):
+        """The first duplicate wins when read, so an appended one would do nothing."""
+        text = vocab.add_entry("claude\nPriya\nCLAUDE\n", "Claude")
+        assert text == "Priya\nClaude\n"
+
+    def test_adding_nothing_usable_changes_nothing(self):
+        for line in ("", "C#", "# note", "quad =>"):
+            assert vocab.add_entry("Priya\n", line) == "Priya\n"
+
+    def test_removing_leaves_comments_and_fixes_alone(self):
+        text = "# Claude\nClaude\nquad => Claude\n"
+        assert vocab.remove_entry(text, "Claude") == "# Claude\nquad => Claude\n"
+
+    def test_entries_are_the_lines_in_use(self):
+        text = "# note\nPriya\npriya\n...\nc sharp => C#\n"
+        assert vocab.entries(text) == [("Priya", "Priya"), ("c sharp", "C#")]
+
+    def test_what_a_fix_is_worth(self):
+        assert vocab.lines_for_fix("quad", "Claude", False) == ["Claude"]
+        assert vocab.lines_for_fix("quad", "Claude", True) == ["Claude", "quad => Claude"]
+        # Listing "their" would set it against every "there".
+        assert vocab.lines_for_fix("there", "their", False) == []
+        # Nothing left to listen for in "C#", so only the text fix can carry it.
+        assert vocab.lines_for_fix("sea sharp", "C#", True) == ["sea sharp => C#"]
+        # Would replace the plain line, and with it the listening.
+        assert vocab.lines_for_fix("beyond trust", "BeyondTrust", True) == ["BeyondTrust"]
+        assert not vocab.can_always_change("dot, quad", "Claude")
+
+    def test_a_file_that_cannot_be_read_is_not_overwritten(self, tmp_path):
+        path = tmp_path / "vocabulary.txt"
+        path.write_bytes(b"Priya\n\xff\xfe\n")
+        with pytest.raises(UnicodeDecodeError):
+            vocab.add_to_vocabulary(["Claude"], path)
+        assert path.read_bytes() == b"Priya\n\xff\xfe\n"

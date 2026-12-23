@@ -57,6 +57,9 @@ class Config:
     # went to a window without the focus. Unbound by default: every global hotkey
     # steals that chord from every other app, so it is opt-in from Settings.
     repaste_hotkey: str = ""
+    # Pressed while idle: open Recent dictations with the newest one ready to have a
+    # wrong word fixed. Unbound by default, for the same reason.
+    fix_hotkey: str = ""
     # Which microphone. input_device_name is what the settings page writes and
     # what wins: PortAudio indices are positions in a list that renumbers when
     # any other device is unplugged. input_device (an index) is still honoured

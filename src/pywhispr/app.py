@@ -43,7 +43,14 @@ from pywhispr.stt import create_backend
 from pywhispr.stt.base import SAMPLE_RATE
 from pywhispr.tray import TrayIcon
 from pywhispr.ui.overlay import OverlayWindow
-from pywhispr.vocab import Rule, apply_vocabulary, load_vocabulary, terms_to_listen_for
+from pywhispr.vocab import (
+    Rule,
+    add_to_vocabulary,
+    apply_vocabulary,
+    lines_for_fix,
+    load_vocabulary,
+    terms_to_listen_for,
+)
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +99,7 @@ class PyWhisprApp(QObject):
     _pause_requested = Signal()
     _history_requested = Signal()
     _repaste_requested = Signal()
+    _fix_requested = Signal()
     _mic_level = Signal(float)
     _model_ready = Signal()
     _model_failed = Signal(str)
@@ -180,6 +188,7 @@ class PyWhisprApp(QObject):
         self.repaste_listener = self._side_listener(
             cfg.repaste_hotkey, self._repaste_requested.emit
         )
+        self.fix_listener = self._side_listener(cfg.fix_hotkey, self._fix_requested.emit)
         # Paused mid-recording: the stream stays open and drops its blocks. Kept
         # here rather than read off the recorder — the app owns recording state.
         self._paused = False
@@ -222,6 +231,7 @@ class PyWhisprApp(QObject):
         self._pause_requested.connect(self._on_pause)
         self._history_requested.connect(self._show_history)
         self._repaste_requested.connect(self._on_repaste)
+        self._fix_requested.connect(self._on_fix_hotkey)
         self._mic_level.connect(self.overlay.on_level)
         self._model_ready.connect(self._on_model_ready)
         self._model_failed.connect(self._on_model_failed)
@@ -275,6 +285,7 @@ class PyWhisprApp(QObject):
             ("reset_listener", self.cfg.reset_hotkey),
             ("pause_listener", self.cfg.pause_hotkey),
             ("repaste_listener", self.cfg.repaste_hotkey),
+            ("fix_listener", self.cfg.fix_hotkey),
         ):
             if getattr(self, attr) is None:
                 continue
@@ -559,6 +570,8 @@ class PyWhisprApp(QObject):
             self.pause_listener.stop()
         if self.repaste_listener is not None:
             self.repaste_listener.stop()
+        if self.fix_listener is not None:
+            self.fix_listener.stop()
         if self.api is not None:
             self.api.stop()  # before the worker, so no request is left orphaned
         try:
@@ -1440,7 +1453,37 @@ class PyWhisprApp(QObject):
 
     # -- history recall ------------------------------------------------------
 
-    def _show_history(self) -> None:
+    def _on_fix_hotkey(self) -> None:
+        """Open the picker on the newest dictation, ready to have a word fixed."""
+        if QApplication.activeModalWidget() is not None:
+            log.debug("Fix ignored: a dialog is open")
+            return
+        self._show_history(fixing=True)
+
+    def _fix_word(self, old: str, new: str, heard: str, wanted: str, always: bool) -> str:
+        """Correct a remembered dictation and learn the word. Returns what to tell the user.
+
+        Never logs either word: they are the user's own names, like the vocabulary.
+        """
+        self._history.replace(old, new)
+        lines = lines_for_fix(heard, wanted, always)
+        if not lines:
+            return f"Fixed here only: “{wanted}” is too common or too short to listen for."
+        try:
+            self._vocab = add_to_vocabulary(lines)
+        except Exception as exc:
+            log.exception("Could not save the vocabulary")
+            return f"Fixed here, but your vocabulary could not be saved: {exc}"
+        log.info("Vocabulary updated: %d term(s)", len(self._vocab))
+        if not self.cfg.vocabulary_enabled:
+            return f"Added “{wanted}”, but vocabulary is switched off in Settings."
+        if wanted not in lines:
+            return f"“{heard}” will always change to “{wanted}”."
+        if len(lines) > 1:
+            return f"Added “{wanted}”, and “{heard}” will always change to it."
+        return f"Added “{wanted}” to your words."
+
+    def _show_history(self, fixing: bool = False) -> None:
         """Offer the last few transcripts and paste the chosen one at the caret.
 
         The recovery for a dictation that auto-pasted into a window without the
@@ -1464,7 +1507,7 @@ class PyWhisprApp(QObject):
         # The picker has the focus, so dictating into it helps nobody.
         self.listener.stop()
         try:
-            chosen = HistoryDialog.choose(items)
+            chosen = HistoryDialog.choose(items, on_fix=self._fix_word, fixing=fixing)
         finally:
             self._resume_listeners()
         if chosen is None:
@@ -1597,6 +1640,8 @@ class PyWhisprApp(QObject):
             self._register_side_hotkey(
                 "repaste_listener", new.repaste_hotkey, self._repaste_requested
             )
+        if new.fix_hotkey != old.fix_hotkey:
+            self._register_side_hotkey("fix_listener", new.fix_hotkey, self._fix_requested)
         self._fillers = filler_words(new.extra_filler_words, new.keep_filler_words)
         self._reset_phrases = compile_reset_phrases(new.voice_reset_phrases)
         # Restore first: a ducker thrown away while holding saved levels never
