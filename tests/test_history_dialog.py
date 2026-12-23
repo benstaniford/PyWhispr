@@ -148,3 +148,101 @@ def test_escape_rejects(qtbot):
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
 
     assert dialog.result() == QDialog.DialogCode.Rejected
+
+
+class TestFixingAWord:
+    TEXT = "👍 Open the dot quad folder, please."
+
+    def _dialog(self, qtbot, items=None, fixing=True):
+        self.fixes = []
+
+        def on_fix(*fix):
+            self.fixes.append(fix)
+            return "Added."
+
+        dialog = HistoryDialog(items or [self.TEXT, "older"], on_fix=on_fix, fixing=fixing)
+        qtbot.addWidget(dialog)
+        dialog.show()
+        qtbot.waitExposed(dialog)
+        return dialog
+
+    def _panel(self, dialog, index=0):
+        return dialog._list.itemWidget(dialog._list.item(index))
+
+    def _point(self, sentence, word):
+        """Where a word is on screen, asked of Qt so the click is a real one."""
+        cursor = sentence.document().find(word)
+        middle = cursor.selectionStart() + 1
+        cursor.setPosition(middle)
+        return sentence.cursorRect(cursor).center()
+
+    def _click(self, qtbot, panel, word):
+        qtbot.mouseClick(
+            panel.sentence.viewport(), Qt.MouseButton.LeftButton, pos=self._point(panel.sentence, word)
+        )
+
+    def test_click_type_return(self, qtbot):
+        dialog = self._dialog(qtbot)
+        panel = self._panel(dialog)
+        self._click(qtbot, panel, "quad")
+        assert panel._heard.text() == "quad →"
+        qtbot.keyClicks(panel.field, "Claude")
+        qtbot.keyClick(panel.field, Qt.Key.Key_Return)
+
+        fixed = "👍 Open the dot Claude folder, please."
+        assert self.fixes == [(self.TEXT, fixed, "quad", "Claude", False)]
+        assert dialog.chosen() == fixed  # what a paste or a copy now gives
+        assert row_label(dialog, 0) == fixed
+        assert dialog._result.text() == "Added."
+        # Return means "paste and close" to the list behind the field.
+        assert dialog.isVisible()
+
+    def test_return_with_nothing_to_add_does_not_paste(self, qtbot):
+        dialog = self._dialog(qtbot)
+        panel = self._panel(dialog)
+        self._click(qtbot, panel, "quad")
+        qtbot.keyClick(panel.field, Qt.Key.Key_Return)
+        assert dialog.isVisible()
+        assert self.fixes == []
+
+    def test_dragging_picks_several_whole_words(self, qtbot):
+        dialog = self._dialog(qtbot)
+        panel = self._panel(dialog)
+        view = panel.sentence.viewport()
+        qtbot.mousePress(view, Qt.MouseButton.LeftButton, pos=self._point(panel.sentence, "dot"))
+        qtbot.mouseMove(view, self._point(panel.sentence, "quad"))
+        qtbot.mouseRelease(view, Qt.MouseButton.LeftButton, pos=self._point(panel.sentence, "quad"))
+        assert panel._heard.text() == "dot quad →"
+
+    def test_arrow_keys_pick_too(self, qtbot):
+        dialog = self._dialog(qtbot)
+        panel = self._panel(dialog)
+        for _ in range(3):
+            qtbot.keyClick(panel.sentence, Qt.Key.Key_Left)
+        assert panel._heard.text() == "quad →"
+        qtbot.keyClick(panel.sentence, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+        assert panel._heard.text() == "quad folder →"
+
+    def test_always_change_is_off_until_ticked(self, qtbot):
+        dialog = self._dialog(qtbot)
+        panel = self._panel(dialog)
+        assert not panel.always.isEnabled()
+        self._click(qtbot, panel, "quad")
+        panel.field.setText("Quad")
+        assert not panel.always.isEnabled()  # the plain word already does that
+        panel.field.setText("Claude")
+        assert panel.always.text() == "Always change “quad” to “Claude”"
+        panel.always.click()
+        panel.add.click()
+        assert self.fixes[0][-1] is True
+
+    def test_the_pencil_opens_one_row_at_a_time(self, qtbot):
+        dialog = self._dialog(qtbot, fixing=False)
+        for index in (0, 1):
+            self._panel(dialog, index).findChild(QToolButton).click()
+        assert self._panel(dialog, 1).sentence.toPlainText() == "older"
+        assert row_label(dialog, 0) == self.TEXT
+
+    def test_a_very_long_dictation_does_not_fill_the_screen(self, qtbot):
+        dialog = self._dialog(qtbot, items=["a great many words " * 300])
+        assert dialog.height() < 400

@@ -155,6 +155,17 @@ transcript, no picker. It is unbound until you pick one under **Settings… →
 Dictation → Paste-again hotkey** (`repaste_hotkey`). Avoid Ctrl+Alt+V and
 Cmd+Shift+V: Office's Paste Special and the Mac's Paste and Match Style.
 
+**To fix a misheard word**, press the pencil on its row, click the word and type what it
+should have been. The remembered dictation is corrected, so a paste or a copy gives the
+fixed text, and the word joins your [vocabulary](#custom-vocabulary) so PyWhispr listens
+for it from then on. Drag, or Shift and the arrow keys, picks several words. **Always
+change** adds a plain find and replace as well, for a word that keeps coming out wrong;
+it changes that word everywhere, so leave it off for words you also say on purpose.
+Everyday words such as *their* are corrected in that dictation only.
+
+The **fix-a-word hotkey** (`fix_hotkey`, under **Settings… → Dictation**, unbound until
+you pick one) opens the list with the newest dictation ready to fix.
+
 The transcripts are **never written to disk** — they live in memory, capped at ten,
 and go when the app does.
 
@@ -400,8 +411,10 @@ therefore not shown at all.
 
 Product names, colleagues, codenames and jargon come out of any speech model
 spelled the way an ordinary English speaker would write them: *beyond trust*,
-*pie whisper*, *cubernetes*. **Settings… → Text → Edit vocabulary…** opens a list of terms,
-spelled the way you want them written:
+*pie whisper*, *cubernetes*. The easy way to teach it one is to
+[fix it in a recent dictation](#recent-dictations-recall). **Settings… → Text → Edit
+vocabulary…** shows the whole list, to add to or remove from, and **Edit as text…** there
+opens the file itself, one term per line, spelled the way you want it written:
 
 ```
 BeyondTrust

@@ -50,6 +50,7 @@ EDITED_FIELDS = (
     "reset_hotkey",
     "pause_hotkey",
     "repaste_hotkey",
+    "fix_hotkey",
     "input_device",
     "input_device_name",
     "max_recording_seconds",
@@ -159,6 +160,12 @@ class SettingsDialog(QDialog):
         form.addRow(
             "Paste-again hotkey",
             self._with_button(self._repaste_hotkey_label, "Change…", self._change_repaste_hotkey),
+        )
+
+        self._fix_hotkey_label = QLabel(self.config.fix_hotkey or "off")
+        form.addRow(
+            "Fix-a-word hotkey",
+            self._with_button(self._fix_hotkey_label, "Change…", self._change_fix_hotkey),
         )
 
         self._mic = QComboBox()
@@ -480,6 +487,14 @@ class SettingsDialog(QDialog):
         if chord:
             self.config.repaste_hotkey = chord
             self._repaste_hotkey_label.setText(chord)
+
+    def _change_fix_hotkey(self) -> None:
+        if self._on_change_reset_hotkey is None:  # same capture dialog
+            return
+        chord = self._on_change_reset_hotkey(self.config.fix_hotkey)
+        if chord:
+            self.config.fix_hotkey = chord
+            self._fix_hotkey_label.setText(chord)
 
     def _gpu_is_active(self) -> bool:
         """Anything unanswerable counts as off — same reasoning as the tray's old

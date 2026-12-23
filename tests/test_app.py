@@ -1656,6 +1656,7 @@ class TestHistoryRecall:
         chords = [call.args[0] for call in make_listener.call_args_list]
         c = Config()
         assert c.repaste_hotkey == ""
+        assert c.fix_hotkey == ""
         assert chords == [c.hotkey, c.reset_hotkey, c.pause_hotkey]
         instance._worker.shutdown(wait=True)
 
@@ -1692,6 +1693,38 @@ class TestHistoryRecall:
         app._on_toggle()  # recording
         app._on_repaste()
         assert app.state == State.RECORDING
+
+    def test_fixing_a_word_corrects_the_history_and_teaches_the_vocabulary(
+        self, app, tmp_path, qtbot
+    ):
+        path = tmp_path / "vocabulary.txt"
+        path.write_text("# mine\nPriya\n", encoding="utf-8")
+        self._ready(app)
+        self._dictate(app, qtbot, "the dot quad folder")
+        with patch("pywhispr.vocab.vocabulary_path", return_value=path):
+            said = app._fix_word(
+                "the dot quad folder", "the dot Claude folder", "quad", "Claude", True
+            )
+        assert "Claude" in said
+        assert list(app._history) == ["the dot Claude folder"]
+        assert path.read_text(encoding="utf-8") == "# mine\nPriya\nClaude\nquad => Claude\n"
+        self._dictate(app, qtbot, "ask quad")
+        assert next(iter(app._history)) == "ask Claude"
+
+    def test_a_fix_that_cannot_be_saved_says_so(self, app):
+        with patch("pywhispr.app.add_to_vocabulary", side_effect=OSError("read-only")):
+            assert "read-only" in app._fix_word("a quad", "a Claude", "quad", "Claude", False)
+
+    def test_the_fix_hotkey_opens_the_newest_ready_to_fix(self, app, qtbot):
+        self._ready(app)
+        self._dictate(app, qtbot, "the dot quad folder")
+        with patch("pywhispr.ui.history_dialog.HistoryDialog.choose", return_value=None) as choose:
+            app._fix_requested.emit()
+            assert choose.call_args.kwargs["fixing"] is True
+            choose.reset_mock()
+            with patch("pywhispr.app.QApplication.activeModalWidget", return_value=object()):
+                app._fix_requested.emit()
+            choose.assert_not_called()
 
     def test_repaste_with_empty_history_only_notifies(self, app):
         self._ready(app)
