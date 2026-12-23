@@ -521,6 +521,10 @@ onnx-asr's transducer decoder is a plain Python loop over `_decode`, so
 - **3.0 is measured**: on real dictations right answers scored above -2.6 per token
   and wrong ones below -4.2 ("Claude" against a really spoken "quad" is -4.24). With
   100 terms, 48 decoy clips (cloud, clause, clawed, quad) were unchanged.
+- **`MAX_BONUS` caps the whole term.** Per token alone, a long term is let off so much
+  that it beats anything: "Okay." became "Playwright." on v3 and "Kubernetes." on v2.
+  A smaller token vocabulary (v2) means more tokens per term, so re-measure both
+  numbers before changing the model. Test with long terms listed and very short clips.
 - **The step cache key needs `last`.** The state `_decode` returns has consumed the
   *previous* token, not the one being written, so two different words share a state.
   Leaving it out lost most of the corrections without any error.

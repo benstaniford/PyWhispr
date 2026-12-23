@@ -17,6 +17,9 @@ import numpy as np
 # Measured: right answers came in above -2.6, wrong ones below -4.2. Raise it to
 # hear terms more eagerly.
 BONUS_PER_TOKEN = 3.0
+# The most a whole term may be behind. Without it a long term is let off so much that
+# it beats anything: "Okay." became "Kubernetes.".
+MAX_BONUS = 12.0
 # A term is not tried where its first token is this much less likely than the best one.
 FIRST_TOKEN_GAP = 9.0
 # Longest a term may take to say, in encoder frames of 80 ms.
@@ -134,7 +137,7 @@ class Booster:
 
         best, best_margin = None, 0.0
         for term in terms:
-            bonus = BONUS_PER_TOKEN * len(term)
+            bonus = min(BONUS_PER_TOKEN * len(term), MAX_BONUS)
             fit = self._force(enc, t, state, last, term, worst - bonus + best_margin)
             if fit is None:
                 continue

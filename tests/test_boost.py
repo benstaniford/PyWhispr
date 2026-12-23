@@ -62,3 +62,11 @@ def test_a_term_that_only_starts_right_is_left_alone():
 def test_a_term_covering_part_of_a_word_is_left_alone():
     enc = frames({" qu": 0, " C": -2}, {"ad": 0, "la": -2}, {"ad": 0, "ude": -2}, {"ad": 0}, {".": 0})
     assert decode(enc, "Claude") == decode(enc)
+
+
+def test_a_long_term_does_not_win_on_length_alone():
+    said = [{" qu": 0}, {"ad": 0}, {"ad": 0}, {"ad": 0}, {"ad": 0}, {"ad": 0}, {".": 0}]
+    for row, token in zip(said, [" C", "la", "ude", "C", "la", "ude"], strict=False):
+        row[token] = -2.5  # near enough per token, far too much in total
+    enc = frames(*said)
+    assert decode(enc, "ClaudeClaude") == decode(enc)
