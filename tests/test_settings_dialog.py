@@ -95,12 +95,22 @@ class TestRecordingSound:
         dialog = build()
         dialog._sound.setCurrentIndex(0)
         dialog._sound.activated.emit(0)
-        assert played() == [("original", "start")]
+        assert played() == [("original", "start", 0.4)]
         qtbot.waitUntil(lambda: len(played()) == 2)
-        assert played()[1] == ("original", "stop")
+        assert played()[1] == ("original", "stop", 0.4)
         with patch.object(dialog, "accept"):
             dialog._save()
         assert dialog.config.recording_sound == "original"
+
+    def test_moving_the_volume_plays_at_the_new_level_and_saves_it(self, build, played, qtbot):
+        dialog = build()
+        for value in (50, 60, 75):  # one drag, one preview
+            dialog._sound_volume.setValue(value)
+        qtbot.waitUntil(lambda: len(played()) == 2)
+        assert played() == [("pop", "start", 0.75), ("pop", "stop", 0.75)]
+        with patch.object(dialog, "accept"):
+            dialog._save()
+        assert dialog.config.sound_volume == 0.75
 
     def test_an_unknown_saved_sound_falls_back_to_the_default(self, build, played):
         assert build(Config(recording_sound="gone"))._sound.currentData() == "pop"

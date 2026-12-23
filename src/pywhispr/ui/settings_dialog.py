@@ -55,6 +55,7 @@ EDITED_FIELDS = (
     "max_recording_seconds",
     "play_sounds",
     "recording_sound",
+    "sound_volume",
     "duck_other_audio",
     "duck_volume",
     "remove_fillers",
@@ -84,6 +85,7 @@ SYSTEM_DEFAULT = "System default"
 MISSING_SUFFIX = " (not connected)"
 # Between the start and stop sounds when a recording sound is previewed.
 PREVIEW_GAP_MS = 700
+VOLUME_SETTLE_MS = 250
 
 
 class SettingsDialog(QDialog):
@@ -193,9 +195,18 @@ class SettingsDialog(QDialog):
         # activated, not currentIndexChanged: only a person choosing makes a noise.
         self._sound.activated.connect(self._preview_sound)
         sound_row = self._with_button(self._sound, "Play", self._preview_sound)
-        self._play_sounds.toggled.connect(sound_row.setEnabled)
-        sound_row.setEnabled(self._play_sounds.isChecked())
         form.addRow("Recording sound", sound_row)
+        self._sound_volume, volume_row = self._volume_slider(self.config.sound_volume)
+        # Heard once the slider settles, however it was moved.
+        self._volume_settled = QTimer(self)
+        self._volume_settled.setSingleShot(True)
+        self._volume_settled.setInterval(VOLUME_SETTLE_MS)
+        self._volume_settled.timeout.connect(self._preview_sound)
+        self._sound_volume.valueChanged.connect(lambda _: self._volume_settled.start())
+        form.addRow("Sound volume", volume_row)
+        for widget in (sound_row, volume_row):
+            self._play_sounds.toggled.connect(widget.setEnabled)
+            widget.setEnabled(self._play_sounds.isChecked())
 
         # The label differs by platform because the behaviour does: "quieten other
         # applications" is a promise macOS cannot keep, having no per-application
@@ -221,25 +232,11 @@ class SettingsDialog(QDialog):
         # The dip level (duck_volume, a 0–1 fraction of the current volume) used to
         # be a config-file-only knob. The slider reads as the *target* volume: far
         # left silences other audio, far right leaves it untouched.
-        self._duck_volume = QSlider(Qt.Orientation.Horizontal)
-        self._duck_volume.setRange(0, 100)
-        self._duck_volume.setValue(round(self.config.duck_volume * 100))
+        self._duck_volume, row = self._volume_slider(self.config.duck_volume)
         self._duck_volume.setToolTip(
             "How loud other audio stays while recording: 0% silences it, "
             "100% leaves it unchanged."
         )
-        duck_level_label = QLabel()
-        duck_level_label.setMinimumWidth(40)
-        self._duck_volume.valueChanged.connect(
-            lambda value: duck_level_label.setText(f"{value}%")
-        )
-        duck_level_label.setText(f"{self._duck_volume.value()}%")
-        row = QWidget()
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.addWidget(QLabel("Silent"))
-        row_layout.addWidget(self._duck_volume)
-        row_layout.addWidget(duck_level_label)
 
         def _sync_duck_volume_enabled(*_):
             enabled = self._duck.isEnabled() and self._duck.isChecked()
@@ -426,12 +423,29 @@ class SettingsDialog(QDialog):
         holder.setLayout(row)
         return holder
 
+    @staticmethod
+    def _volume_slider(level: float) -> tuple[QSlider, QWidget]:
+        """A 0-100% slider for a 0-1 level, and the row that holds it."""
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(0, 100)
+        slider.setValue(round(level * 100))
+        percent = QLabel(f"{slider.value()}%")
+        percent.setMinimumWidth(40)
+        slider.valueChanged.connect(lambda value: percent.setText(f"{value}%"))
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel("Silent"))
+        layout.addWidget(slider)
+        layout.addWidget(percent)
+        return slider, row
+
     def _preview_sound(self, *_) -> None:
         self._play_cue("start")
         self._stop_preview.start()  # restarts, so flicking through does not pile up
 
     def _play_cue(self, cue: str) -> None:
-        sounds.play(self, self._sound.currentData(), cue)
+        sounds.play(self, self._sound.currentData(), cue, self._sound_volume.value() / 100)
 
     def _fill_microphones(self) -> None:
         """(Re)list the input devices, keeping whatever is currently chosen.
@@ -539,6 +553,7 @@ class SettingsDialog(QDialog):
         cfg.max_recording_seconds = self._max_seconds.value()
         cfg.play_sounds = self._play_sounds.isChecked()
         cfg.recording_sound = self._sound.currentData()
+        cfg.sound_volume = self._sound_volume.value() / 100
         cfg.duck_other_audio = self._duck.isChecked()
         cfg.duck_volume = self._duck_volume.value() / 100
         cfg.remove_fillers = self._remove_fillers.isChecked()

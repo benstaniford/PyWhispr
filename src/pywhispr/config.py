@@ -103,6 +103,7 @@ class Config:
     play_sounds: bool = True
     # Which one: a key of sounds.SOUNDS. "original" is the beep PyWhispr began with.
     recording_sound: str = DEFAULT_SOUND
+    sound_volume: float = 0.4  # 0-1, on top of the system volume
     # Quieten everything else while recording and put it back when it stops.
     # duck_volume is a 0–1 fraction of the *current* level (the default 0 silences).
     # Windows turns each other application down individually; macOS has no per-app

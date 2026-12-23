@@ -1726,7 +1726,7 @@ class PyWhisprApp(QObject):
     def _play(self, cue: str) -> None:
         if not self.cfg.play_sounds:
             return
-        sounds.play(self, self.cfg.recording_sound, cue)
+        sounds.play(self, self.cfg.recording_sound, cue, self.cfg.sound_volume)
 
 
 def run_app() -> int:

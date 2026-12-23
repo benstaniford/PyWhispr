@@ -42,7 +42,7 @@ def sound_path(sound: str, cue: str) -> Path:
     return Path(str(files("pywhispr") / "assets" / "sounds" / f"{name}-{cue}.wav"))
 
 
-def play(parent: QObject, sound: str, cue: str) -> None:
+def play(parent: QObject, sound: str, cue: str, volume: float) -> None:
     # One effect per cue, destroyed after it: an effect's sink binds to the
     # device that was default when the effect was created, and a stalled sink
     # (headset powered off) hoards its samples until that device comes back,
@@ -50,7 +50,7 @@ def play(parent: QObject, sound: str, cue: str) -> None:
     # and dropping it takes the sink and anything still queued in it with it.
     effect = QSoundEffect(parent)
     effect.setSource(QUrl.fromLocalFile(str(sound_path(sound, cue))))
-    effect.setVolume(0.4)
+    effect.setVolume(volume)
     effect.play()
     # Bound to the effect: the settings page may be closed, taking it along, first.
     QTimer.singleShot(SOUND_MAX_MS, effect, effect.deleteLater)
