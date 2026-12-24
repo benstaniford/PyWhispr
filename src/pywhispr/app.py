@@ -941,7 +941,7 @@ class PyWhisprApp(QObject):
             self._report_error("Audio stopped responding", WEDGED_MESSAGE)
         self._play("stop")
         self._set_state(State.TRANSCRIBING)
-        self.overlay.show_status("Transcribing…")
+        self.overlay.show_busy()
         self.tray.set_status("Transcribing…")
         log.info("Transcribing %.1fs of audio", len(audio) / SAMPLE_RATE)
         details = {
@@ -1157,7 +1157,7 @@ class PyWhisprApp(QObject):
         After the voice reset and the fillers, before the vocabulary: the user's
         own spellings get the last word over the model's, and numbers, acronyms
         and plugins mop up whatever it left as words. ``announce`` puts "Tidying…"
-        on the overlay, for a local dictation only.
+        in the tray, for a local dictation only.
 
         Every failure — unavailable, refused, timed out, or a reply that does not
         look like an edit of what was said — returns ``text``: the audio is gone,
@@ -1223,7 +1223,6 @@ class PyWhisprApp(QObject):
 
     def _on_tidying(self) -> None:
         if self.state == State.TRANSCRIBING:
-            self.overlay.show_status("Tidying…")
             self.tray.set_status("Tidying…")
 
     def _transcribe(self, audio) -> str:

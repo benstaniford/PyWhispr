@@ -27,7 +27,7 @@ PILL_HEIGHT = 64
 BOTTOM_MARGIN = 48
 BACKGROUND = QColor(20, 20, 24, 235)
 
-OPEN_MS = 420  # a dot grows into a circle, which widens into the pill; closing reverses it
+OPEN_MS = 220  # a dot grows into a circle, which widens into the pill; closing reverses it
 # Each stage's share of OPEN_MS. They overlap, so the circle is already widening as
 # it finishes growing and the shape never stops between the two.
 GROW = (0.0, 0.5, QEasingCurve(QEasingCurve.Type.OutCubic))
@@ -188,8 +188,16 @@ class OverlayWindow(QWidget):
         self._move_to_bottom_center()
         self._show_on_top()
 
+    def show_busy(self) -> None:
+        """Keep the bars, moving on their own, while the words are worked out."""
+        self.status_label.hide()
+        self.waveform.show()
+        self.waveform.set_busy()
+        self._move_to_bottom_center()
+        self._show_on_top()
+
     def show_status(self, text: str) -> None:
-        """Swap the waveform for a short status message (e.g. 'Transcribing…')."""
+        """Swap the waveform for a short status message (e.g. 'Starting over…')."""
         self.waveform.stop()
         self.waveform.hide()
         self.status_label.setText(text)
@@ -209,7 +217,7 @@ class OverlayWindow(QWidget):
 
 
 def _demo() -> None:
-    """Standalone visual check: animates fake levels, then a status message."""
+    """Standalone visual check: animates fake levels, then the busy sweep."""
     import math
     import sys
 
@@ -224,7 +232,7 @@ def _demo() -> None:
         tick += 1
         overlay.on_level(abs(math.sin(tick / 3.0)) * 0.8 + 0.1)
         if tick == 40:
-            overlay.show_status("Transcribing…")
+            overlay.show_busy()
         if tick == 60:
             overlay.hide_overlay()
         if tick == 70:

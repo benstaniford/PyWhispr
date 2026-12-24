@@ -58,7 +58,7 @@ def test_recording_then_status_then_hide(overlay, qtbot):
 
     overlay.on_level(0.5)  # must not raise
 
-    overlay.show_status("Transcribing…")
+    overlay.show_status("Starting over…")
     assert overlay.status_label.isVisibleTo(overlay)
     assert not overlay.waveform.isVisibleTo(overlay)
 
@@ -66,6 +66,23 @@ def test_recording_then_status_then_hide(overlay, qtbot):
     overlay.hide_overlay()  # a cycle hides twice; the second must change nothing
     assert overlay.isVisible()  # closing, not gone
     qtbot.waitUntil(overlay.isHidden)
+
+
+def test_busy_runs_a_crest_along_the_bars_until_the_next_recording(overlay):
+    overlay.show_recording()
+    overlay.show_busy()
+    assert overlay.waveform.isVisibleTo(overlay)
+    assert not overlay.status_label.isVisibleTo(overlay)
+    bars = overlay.waveform
+    crests = set()
+    for _ in range(80):  # just over one sweep, in silence
+        bars._tick()
+        crests.add(bars._heights.index(max(bars._heights)))
+    assert min(crests) <= 2 and max(crests) >= len(bars._heights) - 3
+
+    overlay.show_recording()
+    bars._tick()
+    assert max(bars._heights) < 0.1  # back to following the (silent) voice
 
 
 def painted_size(overlay):

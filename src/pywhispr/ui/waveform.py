@@ -12,6 +12,9 @@ BAR_COUNT = 24
 PAUSE_FRACTION = 0.6  # height of the paused sign's two bars
 PAUSE_MS = 380  # edges-to-centre fade on pause; the same, outwards, on resume
 PAUSE_SOFTNESS = 0.25  # width of the fading front, as a fraction of the half-width
+BUSY_SWEEP_S = 1.1  # there and back again, while there is no voice to show
+BUSY_WIDTH = 2.6  # how many bars either side of the crest it lifts
+BUSY_HEIGHT = 0.85
 BAR_COLOR = QColor(255, 255, 255, 230)
 IDLE_FRACTION = 0.08  # minimum bar height so silence still shows a pulse line
 
@@ -50,6 +53,7 @@ class WaveformWidget(QWidget):
         self._clock = 0.0
         self._paused = False
         self._fold = 0.0  # 0 = full meter, 1 = folded into the pause sign
+        self._busy_since: float | None = None  # self._clock when set_busy was called
         self._timer = QTimer(self)
         self._timer.setInterval(FRAME_MS)
         self._timer.timeout.connect(self._tick)
@@ -63,6 +67,21 @@ class WaveformWidget(QWidget):
         self._paused = paused
         if not self._timer.isActive():
             self._timer.start()
+
+    def set_busy(self) -> None:
+        """Stop following the voice and run a crest back and forth along the bars.
+
+        The bars ease from wherever the voice left them. ``start`` ends it.
+        """
+        self._paused = False
+        self._busy_since = self._clock
+        self._timer.start()
+
+    def _busy_height(self, i: int) -> float:
+        # A sine, so the crest leaves from the centre and slows as it turns at each end.
+        swing = math.sin((self._clock - self._busy_since) / BUSY_SWEEP_S * 2 * math.pi)
+        crest = (BAR_COUNT - 1) / 2 * (1 + swing)
+        return BUSY_HEIGHT * math.exp(-(((i - crest) / BUSY_WIDTH) ** 2))
 
     def _visibility(self, i: int) -> float:
         """0..1 opacity of bar ``i`` at the current point of the fold."""
@@ -81,6 +100,7 @@ class WaveformWidget(QWidget):
         self._clock = 0.0
         self._paused = False
         self._fold = 0.0
+        self._busy_since = None
         self._timer.start()
 
     def stop(self) -> None:
@@ -110,7 +130,9 @@ class WaveformWidget(QWidget):
             wobble = 1.0 + WOBBLE_DEPTH * math.sin(
                 self._clock * self._speeds[i] + self._phases[i]
             )
-            target = max(IDLE_FRACTION, self._level * self._profile[i] * wobble)
+            voice = self._level * self._profile[i] * wobble
+            lift = voice if self._busy_since is None else self._busy_height(i)
+            target = max(IDLE_FRACTION, lift)
             target = min(1.0, target)
             rate = BAR_ATTACK if target > self._heights[i] else BAR_RELEASE
             self._heights[i] += (target - self._heights[i]) * rate

@@ -660,10 +660,9 @@ class TestIntentCorrection:
         insert = self._dictate(app, qtbot, "Some words here.")
         insert.assert_called_once_with("Some words here.", ())
 
-    def test_the_overlay_says_what_is_happening(self, app, qtbot, model):
-        with patch.object(app.overlay, "show_status") as show_status:
-            self._dictate(app, qtbot, "Some words here.")
-        assert ("Tidying…",) in [c.args for c in show_status.call_args_list]
+    def test_the_tray_says_what_is_happening(self, app, qtbot, model):
+        self._dictate(app, qtbot, "Some words here.")
+        assert ("Tidying…",) in [c.args for c in app.tray.set_status.call_args_list]
 
     def test_the_api_gets_it_too(self, app, model):
         app.cfg.intent_enabled = True
