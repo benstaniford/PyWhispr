@@ -2,8 +2,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QBitmap, QImage, QRegion
+from PySide6.QtWidgets import QWidget
 
-from pywhispr.ui.overlay import BOTTOM_MARGIN, PILL_HEIGHT, PILL_WIDTH, OverlayWindow
+from pywhispr.ui.overlay import (
+    BOTTOM_MARGIN,
+    OPEN_MS,
+    PILL_HEIGHT,
+    PILL_WIDTH,
+    OverlayWindow,
+)
 
 HWND_TOP = 0
 HWND_TOPMOST = -1
@@ -43,7 +51,7 @@ def test_overlay_never_takes_focus(overlay):
     assert overlay.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
-def test_recording_then_status_then_hide(overlay):
+def test_recording_then_status_then_hide(overlay, qtbot):
     overlay.show_recording()
     assert overlay.waveform.isVisibleTo(overlay)
     assert not overlay.status_label.isVisibleTo(overlay)
@@ -55,7 +63,42 @@ def test_recording_then_status_then_hide(overlay):
     assert not overlay.waveform.isVisibleTo(overlay)
 
     overlay.hide_overlay()
-    assert overlay.isHidden()
+    overlay.hide_overlay()  # a cycle hides twice; the second must change nothing
+    assert overlay.isVisible()  # closing, not gone
+    qtbot.waitUntil(overlay.isHidden)
+
+
+def painted_size(overlay):
+    """Bounding box of what is actually drawn, content included."""
+    image = QImage(overlay.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    overlay.render(image, renderFlags=QWidget.RenderFlag.DrawChildren)
+    box = QRegion(QBitmap.fromImage(image.createAlphaMask())).boundingRect()
+    return box.width(), box.height()
+
+
+def test_opens_from_a_dot_through_a_circle_to_the_pill(overlay):
+    overlay.show_recording()
+    overlay._opening.pause()
+    sizes = []
+    for ms in range(0, OPEN_MS + 1, 20):
+        overlay._opening.setCurrentTime(ms)
+        sizes.append(painted_size(overlay))
+    assert sizes[0] == (0, 0)
+    assert sizes[-1] == (PILL_WIDTH, PILL_HEIGHT)
+    assert sizes == sorted(sizes)  # only ever grows
+    assert any(w > 20 and w - h <= 2 for w, h in sizes)  # round before it is wide
+
+
+def test_a_new_recording_while_closing_opens_again_from_there(overlay, qtbot):
+    overlay.show_recording()
+    qtbot.waitUntil(lambda: overlay._opening.currentValue() == 1.0)
+    overlay.hide_overlay()
+    qtbot.waitUntil(lambda: overlay._opening.currentValue() < 0.8)
+    overlay.show_recording()
+    assert overlay._opening.currentValue() > 0.0  # turned round, not restarted
+    qtbot.waitUntil(lambda: overlay._opening.currentValue() == 1.0)
+    assert overlay.isVisible()
 
 
 def test_show_claims_the_top_of_the_topmost_band(overlay, user32):

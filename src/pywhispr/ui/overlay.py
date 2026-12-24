@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Slot
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QWidget,
+)
 
 from pywhispr.ui.foreground import screen_for_foreground_window
 from pywhispr.ui.waveform import WaveformWidget
@@ -21,10 +27,23 @@ PILL_HEIGHT = 64
 BOTTOM_MARGIN = 48
 BACKGROUND = QColor(20, 20, 24, 235)
 
+OPEN_MS = 420  # a dot grows into a circle, which widens into the pill; closing reverses it
+# Each stage's share of OPEN_MS. They overlap, so the circle is already widening as
+# it finishes growing and the shape never stops between the two.
+GROW = (0.0, 0.5, QEasingCurve(QEasingCurve.Type.OutCubic))
+WIDEN = (0.25, 0.9, QEasingCurve(QEasingCurve.Type.InOutCubic))
+FADE_IN = (0.7, 1.0, QEasingCurve(QEasingCurve.Type.InOutSine))  # the bars or the text
+
 # Other always-on-top windows keep re-claiming the top of the topmost band (a
 # docked Deckmaster does it whenever it is activated), so one claim at show()
 # time is not enough - we re-claim for as long as we are visible.
 TOPMOST_RE_ASSERT_MS = 500
+
+
+def _eased(progress: float, stage: tuple[float, float, QEasingCurve]) -> float:
+    """How far through ``stage`` we are, 0..1, at ``progress`` of the whole animation."""
+    start, end, curve = stage
+    return curve.valueForProgress(max(0.0, min(1.0, (progress - start) / (end - start))))
 
 
 class OverlayWindow(QWidget):
@@ -44,13 +63,19 @@ class OverlayWindow(QWidget):
         self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, True)
         self.setFixedSize(PILL_WIDTH, PILL_HEIGHT)
 
-        layout = QHBoxLayout(self)
+        content = QWidget(self)
+        content.setFixedSize(self.size())
+        self._content_opacity = QGraphicsOpacityEffect(content)
+        self._content_opacity.setOpacity(0.0)
+        content.setGraphicsEffect(self._content_opacity)
+
+        layout = QHBoxLayout(content)
         layout.setContentsMargins(24, 14, 24, 14)
 
-        self.waveform = WaveformWidget(self)
+        self.waveform = WaveformWidget(content)
         layout.addWidget(self.waveform)
 
-        self.status_label = QLabel(self)
+        self.status_label = QLabel(content)
         self.status_label.setStyleSheet("color: white; font-size: 14px;")
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.status_label)
@@ -59,6 +84,30 @@ class OverlayWindow(QWidget):
         self._topmost_timer = QTimer(self)
         self._topmost_timer.setInterval(TOPMOST_RE_ASSERT_MS)
         self._topmost_timer.timeout.connect(self._keep_on_top)
+
+        # Linear 0..1; the stages above do the easing. The window itself never
+        # changes size, only what is painted in it.
+        self._opening = QVariantAnimation(self)
+        self._opening.setStartValue(0.0)
+        self._opening.setEndValue(1.0)
+        self._opening.setDuration(OPEN_MS)
+        self._opening.valueChanged.connect(self._on_opening)
+        self._opening.finished.connect(self._on_opening_finished)
+
+    def _animate(self, direction: QVariantAnimation.Direction) -> None:
+        """Open or close, turning round from wherever we are if already moving."""
+        if self.isHidden() or self._opening.direction() != direction:
+            self._opening.setDirection(direction)
+            self._opening.start()  # does nothing if it is already running
+
+    def _on_opening(self, progress: float) -> None:
+        self._content_opacity.setOpacity(_eased(progress, FADE_IN))
+        self.update()
+
+    def _on_opening_finished(self) -> None:
+        if self._opening.direction() == QVariantAnimation.Direction.Backward:
+            self.waveform.stop()
+            self.hide()
 
     def _keep_on_top(self) -> None:
         """Put the pill at the very top of the z-order, without taking focus.
@@ -93,6 +142,7 @@ class OverlayWindow(QWidget):
             log.debug("Could not raise the overlay to the top", exc_info=True)
 
     def _show_on_top(self) -> None:
+        self._animate(QVariantAnimation.Direction.Forward)
         self.show()
         self._keep_on_top()
         self._topmost_timer.start()
@@ -116,8 +166,12 @@ class OverlayWindow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(BACKGROUND)
-        radius = self.height() / 2
-        painter.drawRoundedRect(self.rect(), radius, radius)
+        progress = self._opening.currentValue()
+        height = self.height() * _eased(progress, GROW)
+        width = height + (self.width() - self.height()) * _eased(progress, WIDEN)
+        pill = QRectF(0, 0, width, height)
+        pill.moveCenter(QRectF(self.rect()).center())
+        painter.drawRoundedRect(pill, height / 2, height / 2)
 
     def show_recording(self) -> None:
         self.status_label.hide()
@@ -144,9 +198,10 @@ class OverlayWindow(QWidget):
         self._show_on_top()
 
     def hide_overlay(self) -> None:
-        self.waveform.stop()
+        if self.isHidden():
+            return
         self._topmost_timer.stop()
-        self.hide()
+        self._animate(QVariantAnimation.Direction.Backward)
 
     @Slot(float)
     def on_level(self, level: float) -> None:
@@ -172,6 +227,7 @@ def _demo() -> None:
             overlay.show_status("Transcribing…")
         if tick == 60:
             overlay.hide_overlay()
+        if tick == 70:
             app.quit()
 
     timer = QTimer()
