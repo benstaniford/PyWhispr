@@ -202,6 +202,9 @@ class TestOpeningTheMicrophone:
         app._on_toggle()  # nor does a third press start a second recording
         assert app.state == State.OPENING
         assert len(jobs) == 1
+        jobs.pop()()  # opens, and the held stop asks for the close
+        app._on_toggle()  # ignored while it closes
+        assert len(jobs) == 1
         jobs.pop()()
         assert app.state == State.TRANSCRIBING
         wait_for_worker(app, qtbot)
@@ -1438,7 +1441,7 @@ class TestAudioDucking:
         # cue_lead_ms explicitly, not a MagicMock child: QTimer.start() will not
         # take a mock, and it raises inside _start_recording rather than at the
         # ducking assertion, so the failure reads as unrelated. Zero is Windows,
-        # where ducking is inline; a lead is macOS, where it waits out the cue.
+        # where it waits for the pill to open; a lead is macOS, where it waits out the cue.
         app.ducker = MagicMock(cue_lead_ms=cue_lead_ms)
         # A plain stub, not the fixture's MagicMock. Stopping a recording submits a
         # transcription, so the worker thread reaches the backend while this thread
@@ -1453,7 +1456,9 @@ class TestAudioDucking:
     def test_recording_ducks_and_stopping_restores(self, app):
         ducker = self._ducked(app)
         app._on_toggle()  # start recording
-        ducker.duck.assert_called_once()  # no lead to wait out: inline, as before
+        ducker.duck.assert_not_called()  # not while the pill is still opening
+        app._duck_now()
+        ducker.duck.assert_called_once()
         ducker.restore.assert_not_called()
         app._on_toggle()  # stop
         ducker.restore.assert_called_once()
@@ -1510,9 +1515,10 @@ class TestAudioDucking:
         ducker = self._ducked(app)
         app._on_toggle()
         app._test_recorder.stop.side_effect = OSError("stream died")
-        with pytest.raises(OSError):
-            app._on_toggle()
+        app._on_toggle()
         ducker.restore.assert_called_once()
+        assert app.state == State.IDLE  # and the next dictation can start
+        assert "Recording failed" in [c.args[0] for c in app.tray.notify.call_args_list]
 
     def test_quit_restores_even_when_recorder_stop_fails(self, app):
         ducker = self._ducked(app)

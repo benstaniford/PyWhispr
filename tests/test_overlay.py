@@ -94,7 +94,7 @@ def test_a_new_recording_while_closing_opens_again_from_there(overlay, qtbot):
     overlay.show_recording()
     qtbot.waitUntil(lambda: overlay._opening.currentValue() == 1.0)
     overlay.hide_overlay()
-    qtbot.waitUntil(lambda: overlay._opening.currentValue() < 0.8)
+    overlay._opening.setCurrentTime(OPEN_MS // 2)
     overlay.show_recording()
     assert overlay._opening.currentValue() > 0.0  # turned round, not restarted
     qtbot.waitUntil(lambda: overlay._opening.currentValue() == 1.0)

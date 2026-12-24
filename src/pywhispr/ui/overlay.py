@@ -27,14 +27,16 @@ PILL_HEIGHT = 64
 BOTTOM_MARGIN = 48
 BACKGROUND = QColor(20, 20, 24, 235)
 
-OPEN_MS = 220  # a dot grows into a circle, which widens into the pill; closing reverses it
+OPEN_MS = 280  # a dot grows into a circle, which widens into the pill; closing reverses it
 # Each stage's share of OPEN_MS. They overlap, so the circle is already widening as
 # it finishes growing and the shape never stops between the two.
 GROW = (0.0, 0.5, QEasingCurve(QEasingCurve.Type.OutCubic))
-WIDEN = (0.25, 0.9, QEasingCurve(QEasingCurve.Type.InOutCubic))
-FADE_IN = (0.7, 1.0, QEasingCurve(QEasingCurve.Type.InOutSine))  # the bars or the text
+# Sines where the width moves: 216 px in this time is only a dozen or so frames, and a
+# steeper curve crosses most of them in two or three visible jumps.
+WIDEN = (0.15, 1.0, QEasingCurve(QEasingCurve.Type.InOutSine))
+FADE_IN = (0.8, 1.0, QEasingCurve(QEasingCurve.Type.InOutSine))  # the bars or the text
 
-SHRINK_MS = 260  # the pill closing to a circle while the words are worked out
+SHRINK_MS = 320  # the pill closing to a circle while the words are worked out
 
 # Other always-on-top windows keep re-claiming the top of the topmost band (a
 # docked Deckmaster does it whenever it is activated), so one claim at show()
@@ -101,7 +103,7 @@ class OverlayWindow(QWidget):
         self._shrinking.setStartValue(0.0)
         self._shrinking.setEndValue(1.0)
         self._shrinking.setDuration(SHRINK_MS)
-        self._shrinking.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._shrinking.setEasingCurve(QEasingCurve.Type.InOutSine)
         self._shrinking.valueChanged.connect(self._on_shrinking)
 
     def _set_shrunk(self, shrunk: bool) -> None:

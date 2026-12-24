@@ -111,6 +111,9 @@ preference lives on the page. `tray.py` keeps `open_config`/`open_log` because
   without it an undock keeps resolving to the dock's mic and a re-dock never finds
   the chosen one again. Refreshing only after a *failed* open was the first fix and
   it did not work: on macOS a stale entry opens happily and records nothing.
+- **Nothing slow may run on the GUI thread while the overlay moves**, or it freezes
+  mid-animation: closing the stream (70-160 ms on Windows) is on `_mic_worker` too
+  (`_on_mic_closed` picks up), and ducking (25-100 ms) waits until the pill is open.
 - **It is also opened off the GUI thread** (`_mic_worker`, `State.OPENING`): on Windows
   the re-scan and open take 170-430 ms, which used to pass before anything showed. The
   pill answers the key press; the start cue waits for the live microphone, or it would
