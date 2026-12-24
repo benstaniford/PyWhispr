@@ -42,7 +42,7 @@ from pywhispr.scratch import compile_reset_phrases, is_suffix_of, strip_before_r
 from pywhispr.stt import create_backend
 from pywhispr.stt.base import SAMPLE_RATE
 from pywhispr.tray import TrayIcon
-from pywhispr.ui.overlay import OverlayWindow
+from pywhispr.ui.overlay import OPEN_MS, OverlayWindow
 from pywhispr.vocab import (
     Rule,
     add_to_vocabulary,
@@ -80,6 +80,7 @@ RESTART_FIELDS = ("api_enabled", "api_host", "api_port", "plugins_enabled", "plu
 class State(Enum):
     LOADING = auto()
     IDLE = auto()
+    OPENING = auto()  # hotkey pressed, microphone not live yet
     RECORDING = auto()
     TRANSCRIBING = auto()
     INSERTING = auto()
@@ -101,6 +102,9 @@ class PyWhisprApp(QObject):
     _repaste_requested = Signal()
     _fix_requested = Signal()
     _mic_level = Signal(float)
+    _mic_opened = Signal(str)  # what went wrong, or ""
+    _mic_closed = Signal(object)  # the audio, or the exception
+    _notice = Signal(str, str)  # a tray notification from the mic thread
     _model_ready = Signal()
     _model_failed = Signal(str)
     _transcribed = Signal(str)
@@ -194,6 +198,8 @@ class PyWhisprApp(QObject):
         self._paused = False
         # True during the stop_tail_ms after a stop request; see _stop_recording.
         self._stopping = False
+        # One thread for its whole life: PortAudio is re-initialised on it.
+        self._mic_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pywhispr-mic")
         self._max_duration_left = 0  # ms left on the max-duration clock at pause
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pywhispr-stt")
         self._model_error: str | None = None
@@ -233,6 +239,9 @@ class PyWhisprApp(QObject):
         self._repaste_requested.connect(self._on_repaste)
         self._fix_requested.connect(self._on_fix_hotkey)
         self._mic_level.connect(self.overlay.on_level)
+        self._mic_opened.connect(self._on_mic_opened)
+        self._mic_closed.connect(self._on_mic_closed)
+        self._notice.connect(self._on_notice)
         self._model_ready.connect(self._on_model_ready)
         self._model_failed.connect(self._on_model_failed)
         self._transcribed.connect(self._on_transcribed)
@@ -324,6 +333,12 @@ class PyWhisprApp(QObject):
         log.info("Loading %s (a first run downloads the model)...", self.backend.name)
         self._show_model_download()
         self._worker.submit(self._load_model)
+        # Loads PortAudio now, which would otherwise add about 200 ms to opening the
+        # microphone for the first dictation.
+        self._mic_worker.submit(refresh_devices)
+        if self.cfg.play_sounds:
+            # Likewise Qt's audio, 140 ms that would freeze the first pill: silent.
+            sounds.play(self, self.cfg.recording_sound, "start", 0.0)
 
     def _offer_another_drive(self) -> None:
         """Ask where the downloads should go, while asking still changes anything.
@@ -584,6 +599,7 @@ class PyWhisprApp(QObject):
             self.ducker.restore()
             self._release_clipboard()
         self._worker.shutdown(wait=False)
+        self._mic_worker.shutdown(wait=False)
         if self._actions is not None:
             self._actions.stop()
         if self._guard is not None:
@@ -799,7 +815,7 @@ class PyWhisprApp(QObject):
         """
         if (
             self._activation_started_recording
-            and self.state == State.RECORDING
+            and self.state in (State.OPENING, State.RECORDING)
             and held_seconds >= PUSH_TO_TALK_HOLD_SECONDS
         ):
             self._stop_recording()
@@ -815,10 +831,13 @@ class PyWhisprApp(QObject):
                 log.warning("Hotkey pressed but the model never loaded: %s", self._model_error)
         elif self.state == State.IDLE:
             self._start_recording()
-        elif self.state == State.RECORDING:
+        elif self.state in (State.OPENING, State.RECORDING):
             self._stop_recording()
         else:
             log.debug("Hotkey ignored: still %s", self.state.name)
+
+    def _on_notice(self, title: str, message: str) -> None:
+        self.tray.notify(title, message)
 
     def _input_device(self) -> int | None:
         """Which microphone to open: the chosen one, or the system default.
@@ -837,7 +856,7 @@ class PyWhisprApp(QObject):
             if self._missing_device != name:
                 self._missing_device = name
                 log.warning("Microphone %r is not connected; using the system default", name)
-                self.tray.notify(
+                self._notice.emit(
                     "Microphone unavailable",
                     f"{name} is not connected. Recording with the system default instead.",
                 )
@@ -847,7 +866,7 @@ class PyWhisprApp(QObject):
             self._missing_device = None
             # Said as loudly as the disappearance was: a switch back that nobody
             # mentions looks like the fallback never happened.
-            self.tray.notify("Microphone reconnected", f"Recording with {name} again.")
+            self._notice.emit("Microphone reconnected", f"Recording with {name} again.")
         return index
 
     def _start_recording(self) -> None:
@@ -859,6 +878,23 @@ class PyWhisprApp(QObject):
             self.overlay.show_status(f"Audio stuck — restart {flavor.PRODUCT_NAME}")
             QTimer.singleShot(2500, lambda: self.state == State.IDLE and self.overlay.hide_overlay())
             return
+        # The pill answers the key press at once; opening the microphone takes
+        # 170-430 ms on Windows, so it happens off the GUI thread.
+        self._set_state(State.OPENING)
+        self.overlay.show_recording()
+        self._mic_worker.submit(self._open_microphone)
+
+    def _open_microphone(self) -> None:
+        """Re-scan, resolve and open the microphone. Mic thread only."""
+        try:
+            self._try_open_microphone()
+        except Exception as exc:
+            log.exception("Could not open microphone")
+            self._mic_opened.emit(str(exc) or type(exc).__name__)
+        else:
+            self._mic_opened.emit("")
+
+    def _try_open_microphone(self) -> None:
         # PortAudio's device table — the system default's index included — is a
         # snapshot taken when it initialised, so without a re-scan an undock keeps
         # resolving to the dock's microphone and a re-dock never finds the chosen
@@ -877,42 +913,52 @@ class PyWhisprApp(QObject):
             log.warning("Microphone open failed; refreshing devices and retrying")
             refresh_devices()
             self.recorder.device = self._input_device()
-            try:
-                self.recorder.start()
-            except Exception as exc:
-                log.exception("Could not open microphone")
-                self.tray.notify("Microphone error", str(exc))
-                return
+            self.recorder.start()
+
+    def _on_mic_opened(self, error: str) -> None:
+        if self._quitting:
+            return
+        stop_requested, self._stopping = self._stopping, False
+        if error:
+            self.overlay.hide_overlay()
+            self._set_state(State.IDLE)
+            self.tray.notify("Microphone error", error)
+            return
         self._paused = False
         self._set_state(State.RECORDING)
         self._hold_clipboard()
-        if self.ducker.cue_lead_ms:
-            # Only macOS needs the wait, and it gets a singleShot bound to self
-            # rather than a timer of our own: a member QTimer connected to a
-            # bound method puts the app in a reference cycle, and an app that
-            # only the cyclic collector can free gets freed while Qt is
-            # delivering events. Bound like this, Qt drops the pending call when
-            # the app goes. Where the dip cannot reach our own cues (Windows,
-            # and no ducking at all), this stays exactly where it always was.
-            QTimer.singleShot(self.ducker.cue_lead_ms, self, self._duck_now)
-        else:
-            self.ducker.duck()
-        self.overlay.show_recording()
+        # Only now, with the microphone live: the cue is what says "speak". Ahead of
+        # the dip, which has to enumerate every app's audio session first.
+        self._play("start")
+        # After the cue where the dip would cover it (macOS), and after the pill has
+        # opened everywhere else: finding every app's session takes 25-100 ms, which
+        # froze it half way. A singleShot bound to self rather than a timer of our
+        # own: a member QTimer connected to a bound method puts the app in a
+        # reference cycle, and an app that only the cyclic collector can free gets
+        # freed while Qt is delivering events. Bound like this, Qt drops the pending
+        # call when the app goes.
+        QTimer.singleShot(self.ducker.cue_lead_ms or OPEN_MS, self, self._duck_now)
         self.tray.set_status("Recording…", active=True)
         self._max_duration_timer.start()
-        # Last: building the effect enumerates audio endpoints, and a wedged one
-        # must not hold up the overlay.
-        self._play("start")
+        if stop_requested:
+            self._stop_recording()
 
     def _stop_recording(self) -> None:
         """Stop request: record ``stop_tail_ms`` more, then end the recording.
 
         The hotkey is released as the last word ends, so stopping at once clipped
         it. The state stays RECORDING through the tail, and ``_stopping`` makes a
-        second press inside it a no-op rather than a second stop.
+        second press inside it a no-op rather than a second stop. Asked for while
+        the microphone is still opening, it waits for _on_mic_opened.
         """
         if self._stopping:
             return
+        self.overlay.show_busy()  # answers the key press; the tail is still recorded
+        if self.state == State.OPENING:
+            self._stopping = True
+            return
+        if not self.ducker.cue_lead_ms:
+            self._play("stop")  # elsewhere the dip would swallow it: see _on_mic_closed
         self._max_duration_timer.stop()
         if self.cfg.stop_tail_ms > 0:
             self._stopping = True
@@ -922,26 +968,45 @@ class PyWhisprApp(QObject):
             self._end_recording()
 
     def _end_recording(self) -> None:
-        self._stopping = False
         if self.state != State.RECORDING or self._quitting:
+            self._stopping = False
             return  # _quit already stopped the recorder
-        self._paused = False
+        # Closing the stream takes 70-160 ms on Windows, which froze the busy circle.
+        # _stopping stays set meanwhile, so a key press is still not a second stop.
+        self._stopping = True
+        self._mic_worker.submit(self._close_microphone)
+
+    def _close_microphone(self) -> None:
+        """Mic thread only."""
         try:
-            captured = audio = self.recorder.stop()
-            audio = trim_silence(audio, self.cfg.trim_silence_seconds, self.cfg.silence_level)
-            if len(audio) != len(captured):
-                log.info("Trimmed %.1fs of silence", (len(captured) - len(audio)) / SAMPLE_RATE)
-        finally:
-            # Even when PortAudio fails to close the stream, the other apps
-            # must get their volume back — Windows would remember the ducked
-            # levels forever.
-            self.ducker.restore()
+            self._mic_closed.emit(self.recorder.stop())
+        except Exception as exc:
+            log.exception("Could not stop the recording")
+            self._mic_closed.emit(exc)
+
+    def _on_mic_closed(self, captured) -> None:
+        self._stopping = False
+        if self._quitting:
+            return  # _quit has restored the volumes
+        self._paused = False
+        # First, and even when PortAudio failed to close the stream: the other apps
+        # must get their volume back — Windows would remember the ducked levels
+        # forever.
+        self.ducker.restore()
+        if isinstance(captured, Exception):
+            self._finish_cycle()
+            self._report_error("Recording failed", str(captured))
+            return
+        audio = trim_silence(captured, self.cfg.trim_silence_seconds, self.cfg.silence_level)
+        if len(audio) != len(captured):
+            log.info("Trimmed %.1fs of silence", (len(captured) - len(audio)) / SAMPLE_RATE)
         if self.recorder.wedged:
             # The audio captured so far is still good, so transcribe it as usual.
             self._report_error("Audio stopped responding", WEDGED_MESSAGE)
-        self._play("stop")
+        if self.ducker.cue_lead_ms:
+            self._play("stop")  # only audible once the system volume is back
         self._set_state(State.TRANSCRIBING)
-        self.overlay.show_status("Transcribing…")
+        self.overlay.show_busy()
         self.tray.set_status("Transcribing…")
         log.info("Transcribing %.1fs of audio", len(audio) / SAMPLE_RATE)
         details = {
@@ -1005,7 +1070,7 @@ class PyWhisprApp(QObject):
         QTimer.singleShot(RESET_FEEDBACK_MS, self._back_to_recording_overlay)
 
     def _back_to_recording_overlay(self) -> None:
-        if self.state != State.RECORDING:
+        if self.state != State.RECORDING or self._stopping:
             return
         if self._paused:
             self.overlay.show_paused()
@@ -1055,7 +1120,7 @@ class PyWhisprApp(QObject):
 
     def _duck_now(self) -> None:
         # The guard is the whole safety net, not a belt on top of one: a
-        # recording shorter than cue_lead_ms (a push-to-talk tap) has already
+        # recording shorter than the wait (a push-to-talk tap) has already
         # restored by now, and _quit leaves the state alone, so an unguarded dip
         # here would never be put back.
         if self.state == State.RECORDING and not self._quitting:
@@ -1157,7 +1222,7 @@ class PyWhisprApp(QObject):
         After the voice reset and the fillers, before the vocabulary: the user's
         own spellings get the last word over the model's, and numbers, acronyms
         and plugins mop up whatever it left as words. ``announce`` puts "Tidying…"
-        on the overlay, for a local dictation only.
+        in the tray, for a local dictation only.
 
         Every failure — unavailable, refused, timed out, or a reply that does not
         look like an edit of what was said — returns ``text``: the audio is gone,
@@ -1223,7 +1288,6 @@ class PyWhisprApp(QObject):
 
     def _on_tidying(self) -> None:
         if self.state == State.TRANSCRIBING:
-            self.overlay.show_status("Tidying…")
             self.tray.set_status("Tidying…")
 
     def _transcribe(self, audio) -> str:
