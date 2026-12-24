@@ -34,6 +34,8 @@ GROW = (0.0, 0.5, QEasingCurve(QEasingCurve.Type.OutCubic))
 WIDEN = (0.25, 0.9, QEasingCurve(QEasingCurve.Type.InOutCubic))
 FADE_IN = (0.7, 1.0, QEasingCurve(QEasingCurve.Type.InOutSine))  # the bars or the text
 
+SHRINK_MS = 260  # the pill closing to a circle while the words are worked out
+
 # Other always-on-top windows keep re-claiming the top of the topmost band (a
 # docked Deckmaster does it whenever it is activated), so one claim at show()
 # time is not enough - we re-claim for as long as we are visible.
@@ -94,6 +96,24 @@ class OverlayWindow(QWidget):
         self._opening.valueChanged.connect(self._on_opening)
         self._opening.finished.connect(self._on_opening_finished)
 
+        # 0 = the full pill, 1 = the circle shown while busy.
+        self._shrinking = QVariantAnimation(self)
+        self._shrinking.setStartValue(0.0)
+        self._shrinking.setEndValue(1.0)
+        self._shrinking.setDuration(SHRINK_MS)
+        self._shrinking.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._shrinking.valueChanged.connect(self._on_shrinking)
+
+    def _set_shrunk(self, shrunk: bool) -> None:
+        if self._shrinking.currentValue() != float(shrunk):
+            directions = QVariantAnimation.Direction
+            self._shrinking.setDirection(directions.Forward if shrunk else directions.Backward)
+            self._shrinking.start()  # just turns round if it is already running
+
+    def _on_shrinking(self, amount: float) -> None:
+        self.waveform.set_gathered(amount)
+        self.update()
+
     def _animate(self, direction: QVariantAnimation.Direction) -> None:
         """Open or close, turning round from wherever we are if already moving."""
         if self.isHidden() or self._opening.direction() != direction:
@@ -108,6 +128,8 @@ class OverlayWindow(QWidget):
         if self._opening.direction() == QVariantAnimation.Direction.Backward:
             self.waveform.stop()
             self.hide()
+            self._shrinking.stop()
+            self._shrinking.setCurrentTime(0)  # the next one opens as a full pill
 
     def _keep_on_top(self) -> None:
         """Put the pill at the very top of the z-order, without taking focus.
@@ -168,7 +190,9 @@ class OverlayWindow(QWidget):
         painter.setBrush(BACKGROUND)
         progress = self._opening.currentValue()
         height = self.height() * _eased(progress, GROW)
-        width = height + (self.width() - self.height()) * _eased(progress, WIDEN)
+        width = height + (self.width() - self.height()) * _eased(progress, WIDEN) * (
+            1.0 - self._shrinking.currentValue()
+        )
         pill = QRectF(0, 0, width, height)
         pill.moveCenter(QRectF(self.rect()).center())
         painter.drawRoundedRect(pill, height / 2, height / 2)
@@ -177,6 +201,7 @@ class OverlayWindow(QWidget):
         self.status_label.hide()
         self.waveform.show()
         self.waveform.start()
+        self._set_shrunk(False)
         self._move_to_bottom_center()
         self._show_on_top()
 
@@ -185,14 +210,16 @@ class OverlayWindow(QWidget):
         self.status_label.hide()
         self.waveform.show()
         self.waveform.set_paused(paused)
+        self._set_shrunk(False)
         self._move_to_bottom_center()
         self._show_on_top()
 
     def show_busy(self) -> None:
-        """Keep the bars, moving on their own, while the words are worked out."""
+        """Close to a circle of three bouncing bars while the words are worked out."""
         self.status_label.hide()
         self.waveform.show()
         self.waveform.set_busy()
+        self._set_shrunk(True)
         self._move_to_bottom_center()
         self._show_on_top()
 
@@ -202,6 +229,7 @@ class OverlayWindow(QWidget):
         self.waveform.hide()
         self.status_label.setText(text)
         self.status_label.show()
+        self._set_shrunk(False)
         self._move_to_bottom_center()
         self._show_on_top()
 
@@ -217,7 +245,7 @@ class OverlayWindow(QWidget):
 
 
 def _demo() -> None:
-    """Standalone visual check: animates fake levels, then the busy sweep."""
+    """Standalone visual check: animates fake levels, then the busy circle."""
     import math
     import sys
 

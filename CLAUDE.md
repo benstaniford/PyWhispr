@@ -115,7 +115,7 @@ preference lives on the page. `tray.py` keeps `open_config`/`open_log` because
   the re-scan and open take 170-430 ms, which used to pass before anything showed. The
   pill answers the key press; the start cue waits for the live microphone, or it would
   invite words nobody hears. A stop asked for meanwhile is held in `_stopping`. The
-  `stop_tail_ms` wait is likewise invisible: busy bars and stop cue come on the key
+  `stop_tail_ms` wait is likewise invisible: busy circle and stop cue come on the key
   press (on macOS the cue waits for the volume to be restored). `isolated_app` runs the
   open inline.
 - **The stream is stopped off the GUI thread, with a timeout** (`AudioRecorder.stop`,

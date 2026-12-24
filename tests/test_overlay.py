@@ -68,23 +68,6 @@ def test_recording_then_status_then_hide(overlay, qtbot):
     qtbot.waitUntil(overlay.isHidden)
 
 
-def test_busy_runs_a_crest_along_the_bars_until_the_next_recording(overlay):
-    overlay.show_recording()
-    overlay.show_busy()
-    assert overlay.waveform.isVisibleTo(overlay)
-    assert not overlay.status_label.isVisibleTo(overlay)
-    bars = overlay.waveform
-    crests = set()
-    for _ in range(80):  # just over one sweep, in silence
-        bars._tick()
-        crests.add(bars._heights.index(max(bars._heights)))
-    assert min(crests) <= 2 and max(crests) >= len(bars._heights) - 3
-
-    overlay.show_recording()
-    bars._tick()
-    assert max(bars._heights) < 0.1  # back to following the (silent) voice
-
-
 def painted_size(overlay):
     """Bounding box of what is actually drawn, content included."""
     image = QImage(overlay.size(), QImage.Format.Format_ARGB32_Premultiplied)
@@ -181,3 +164,26 @@ def test_z_order_failure_does_not_break_the_overlay(overlay, user32):
     user32.SetWindowPos.side_effect = OSError("boom")
     overlay.show_recording()  # must not raise
     assert overlay.isVisible()
+
+
+def test_busy_closes_to_a_circle_and_a_new_recording_widens_it(overlay, qtbot):
+    overlay.show_recording()
+    qtbot.waitUntil(lambda: overlay._opening.currentValue() == 1.0)
+    overlay.show_busy()
+    assert overlay.waveform._timer.isActive()  # the three bars keep bouncing
+    qtbot.waitUntil(lambda: painted_size(overlay) == (PILL_HEIGHT, PILL_HEIGHT))
+    overlay.show_busy()  # asked again when the tail ends: no second shrink
+    assert painted_size(overlay) == (PILL_HEIGHT, PILL_HEIGHT)
+    overlay.show_recording()
+    qtbot.waitUntil(lambda: painted_size(overlay) == (PILL_WIDTH, PILL_HEIGHT))
+
+
+def test_after_closing_as_a_circle_the_next_one_opens_as_a_pill(overlay, qtbot):
+    overlay.show_recording()
+    overlay.show_busy()
+    qtbot.waitUntil(lambda: overlay._shrinking.currentValue() == 1.0)
+    overlay.hide_overlay()
+    qtbot.waitUntil(overlay.isHidden)
+    assert overlay._shrinking.currentValue() == 0.0
+    overlay.show_status("Starting over…")
+    qtbot.waitUntil(lambda: painted_size(overlay) == (PILL_WIDTH, PILL_HEIGHT))

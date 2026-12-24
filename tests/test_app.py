@@ -229,7 +229,8 @@ def test_stop_keeps_recording_for_the_tail(qtbot, qapp):
             app._on_toggle()  # stop request: the microphone stays open
         assert app.state == State.RECORDING
         play.assert_called_once_with("stop")  # but the user is answered at once
-        assert app.overlay.waveform._busy_since is not None
+        shrinking = app.overlay._shrinking
+        assert shrinking.state() == shrinking.State.Running
         app._on_toggle()  # a second press inside the tail is not a second stop
         app._test_recorder.stop.assert_not_called()
         # Not on TRANSCRIBING, which a mock backend can be through between polls.

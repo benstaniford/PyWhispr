@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtCore import QRectF, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -12,9 +12,9 @@ BAR_COUNT = 24
 PAUSE_FRACTION = 0.6  # height of the paused sign's two bars
 PAUSE_MS = 380  # edges-to-centre fade on pause; the same, outwards, on resume
 PAUSE_SOFTNESS = 0.25  # width of the fading front, as a fraction of the half-width
-BUSY_SWEEP_S = 1.1  # there and back again, while there is no voice to show
-BUSY_WIDTH = 2.6  # how many bars either side of the crest it lifts
-BUSY_HEIGHT = 0.85
+BUSY_SPEED = 7.0  # radians a second for the three bars that show it is working
+BUSY_LAG = 0.9  # radians each of them trails the one before
+BUSY_SPACING = 10
 BAR_COLOR = QColor(255, 255, 255, 230)
 IDLE_FRACTION = 0.08  # minimum bar height so silence still shows a pulse line
 
@@ -53,7 +53,7 @@ class WaveformWidget(QWidget):
         self._clock = 0.0
         self._paused = False
         self._fold = 0.0  # 0 = full meter, 1 = folded into the pause sign
-        self._busy_since: float | None = None  # self._clock when set_busy was called
+        self._gathered = 0.0  # see set_gathered
         self._timer = QTimer(self)
         self._timer.setInterval(FRAME_MS)
         self._timer.timeout.connect(self._tick)
@@ -68,21 +68,15 @@ class WaveformWidget(QWidget):
         if not self._timer.isActive():
             self._timer.start()
 
+    def set_gathered(self, amount: float) -> None:
+        """0 = the voice's bars, 1 = three bars bouncing in the centre (working)."""
+        self._gathered = amount
+        self.update()
+
     def set_busy(self) -> None:
-        """Stop following the voice and run a crest back and forth along the bars.
-
-        The bars ease from wherever the voice left them. ``start`` ends it.
-        """
+        """Keep moving, unpaused; the overlay gathers the bars as it shrinks."""
         self._paused = False
-        if self._busy_since is None:  # asked again mid-sweep: carry on
-            self._busy_since = self._clock
         self._timer.start()
-
-    def _busy_height(self, i: int) -> float:
-        # A sine, so the crest leaves from the centre and slows as it turns at each end.
-        swing = math.sin((self._clock - self._busy_since) / BUSY_SWEEP_S * 2 * math.pi)
-        crest = (BAR_COUNT - 1) / 2 * (1 + swing)
-        return BUSY_HEIGHT * math.exp(-(((i - crest) / BUSY_WIDTH) ** 2))
 
     def _visibility(self, i: int) -> float:
         """0..1 opacity of bar ``i`` at the current point of the fold."""
@@ -101,7 +95,6 @@ class WaveformWidget(QWidget):
         self._clock = 0.0
         self._paused = False
         self._fold = 0.0
-        self._busy_since = None
         self._timer.start()
 
     def stop(self) -> None:
@@ -131,9 +124,7 @@ class WaveformWidget(QWidget):
             wobble = 1.0 + WOBBLE_DEPTH * math.sin(
                 self._clock * self._speeds[i] + self._phases[i]
             )
-            voice = self._level * self._profile[i] * wobble
-            lift = voice if self._busy_since is None else self._busy_height(i)
-            target = max(IDLE_FRACTION, lift)
+            target = max(IDLE_FRACTION, self._level * self._profile[i] * wobble)
             target = min(1.0, target)
             rate = BAR_ATTACK if target > self._heights[i] else BAR_RELEASE
             self._heights[i] += (target - self._heights[i]) * rate
@@ -149,8 +140,10 @@ class WaveformWidget(QWidget):
         w, h = self.width(), self.height()
         slot = w / BAR_COUNT
         bar_w = max(2.0, slot * 0.55)
+        # The voice's bars are gone before the shrinking pill's edge reaches them.
+        voice = max(0.0, 1.0 - 3.0 * self._gathered)
         for i, frac in enumerate(self._heights):
-            alpha = self._visibility(i)
+            alpha = self._visibility(i) * voice
             if alpha <= 0.0:
                 continue
             color = QColor(BAR_COLOR)
@@ -160,3 +153,16 @@ class WaveformWidget(QWidget):
             x = i * slot + (slot - bar_w) / 2
             y = (h - bar_h) / 2
             painter.drawRoundedRect(x, y, bar_w, bar_h, bar_w / 2, bar_w / 2)
+
+        busy = (self._gathered - 0.4) / 0.6
+        if busy > 0.0:
+            color = QColor(BAR_COLOR)
+            color.setAlphaF(BAR_COLOR.alphaF() * min(1.0, busy))
+            painter.setBrush(color)
+            for n in (-1, 0, 1):
+                bounce = 0.5 + 0.5 * math.sin(self._clock * BUSY_SPEED - n * BUSY_LAG)
+                bar_h = h * (0.22 + 0.5 * bounce)
+                x = w / 2 + n * BUSY_SPACING - bar_w / 2
+                painter.drawRoundedRect(
+                    QRectF(x, (h - bar_h) / 2, bar_w, bar_h), bar_w / 2, bar_w / 2
+                )
