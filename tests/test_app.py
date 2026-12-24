@@ -73,6 +73,10 @@ def isolated_app(**config_kwargs):
             stop_tail_ms=0,  # state-machine tests expect a stop to be immediate
         )
         instance = PyWhisprApp(Config(**{**defaults, **config_kwargs}))
+        # On the test's own thread: mocks must stay off any other (see CLAUDE.md).
+        instance._mic_worker = SimpleNamespace(
+            submit=lambda job: job(), shutdown=lambda wait: None
+        )
         instance._test_backend = backend
         instance._test_recorder = recorder
         try:
@@ -173,15 +177,63 @@ class TestPushToTalk:
 
 
 
+class TestOpeningTheMicrophone:
+    """The pill answers the key at once; the microphone follows on its own thread."""
+
+    @pytest.fixture
+    def held(self, app):
+        """An app whose microphone opens only when the test runs the job."""
+        jobs = []
+        app._mic_worker.submit = jobs.append
+        app._on_model_ready()
+        app._on_toggle()
+        return app, jobs
+
+    def test_the_pill_shows_before_the_microphone_is_open(self, held):
+        app, jobs = held
+        assert app.overlay.isVisible()
+        app._test_recorder.start.assert_not_called()
+        jobs.pop()()
+        assert app.state == State.RECORDING
+
+    def test_a_stop_while_opening_is_kept_for_when_it_has(self, held, qtbot):
+        app, jobs = held
+        app._on_toggle()
+        app._on_toggle()  # nor does a third press start a second recording
+        assert app.state == State.OPENING
+        assert len(jobs) == 1
+        jobs.pop()()
+        assert app.state == State.TRANSCRIBING
+        wait_for_worker(app, qtbot)
+
+    def test_a_microphone_that_will_not_open_takes_the_pill_away(self, held, qtbot):
+        app, jobs = held
+        app._test_recorder.start.side_effect = OSError("no such device")
+        jobs.pop()()
+        assert app.state == State.IDLE
+        assert app.tray.notify.call_args.args == ("Microphone error", "no such device")
+        qtbot.waitUntil(app.overlay.isHidden)
+
+    def test_quitting_while_opening_starts_nothing(self, held):
+        app, jobs = held
+        app._quitting = True
+        jobs.pop()()
+        assert app.state == State.OPENING
+
+
 def test_stop_keeps_recording_for_the_tail(qtbot, qapp):
     with isolated_app(stop_tail_ms=100) as (app, _tray):
         app._on_model_ready()
         app._on_toggle()
-        app._on_toggle()  # stop request: the microphone stays open
+        with patch.object(app, "_play") as play:
+            app._on_toggle()  # stop request: the microphone stays open
         assert app.state == State.RECORDING
+        play.assert_called_once_with("stop")  # but the user is answered at once
+        assert app.overlay.waveform._busy_since is not None
         app._on_toggle()  # a second press inside the tail is not a second stop
         app._test_recorder.stop.assert_not_called()
-        qtbot.waitUntil(lambda: app.state == State.TRANSCRIBING, timeout=1000)
+        # Not on TRANSCRIBING, which a mock backend can be through between polls.
+        qtbot.waitUntil(lambda: app._test_recorder.stop.called, timeout=1000)
         app._test_recorder.stop.assert_called_once()
         wait_for_worker(app, qtbot)
 

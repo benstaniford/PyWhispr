@@ -74,7 +74,8 @@ class WaveformWidget(QWidget):
         The bars ease from wherever the voice left them. ``start`` ends it.
         """
         self._paused = False
-        self._busy_since = self._clock
+        if self._busy_since is None:  # asked again mid-sweep: carry on
+            self._busy_since = self._clock
         self._timer.start()
 
     def _busy_height(self, i: int) -> float:
